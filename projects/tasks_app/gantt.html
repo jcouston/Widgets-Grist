@@ -1546,6 +1546,7 @@
                 <button class="btn" data-view="sem6" onclick="setView('sem6')">Sem.</button>
                 <button class="btn active" data-view="year" onclick="setView('year')">1 An</button>
                 <button class="btn" data-view="three" onclick="setView('three')">3 Ans</button>
+                <button class="btn" data-view="fit" onclick="setView('fit')" title="Afficher toutes les tâches affichées, du premier début à la dernière fin">Tout</button>
             </div>
             <div class="current-period-wrap">
                 <span class="current-period" id="currentPeriod"></span>
@@ -1835,7 +1836,7 @@
         // ═══════════════════════════════════════════════════════════════════════
         // VERSION
         // ═══════════════════════════════════════════════════════════════════════
-        const WIDGET_VERSION = 'V48';
+        const WIDGET_VERSION = 'V49';
         console.log('[GANTT] ══ Widget version', WIDGET_VERSION, '══');
 
         // ═══════════════════════════════════════════════════════════════════════
@@ -1978,12 +1979,45 @@
             month:   { label: 'Mois',      unit: 'day',   cellWidth: 28, navStep: 1,   minCells: 28 },
             sem6:    { label: 'Semestre',  unit: 'sem6',  cellWidth: 90, navStep: 1,    minCells: 6  },
             year:    { label: 'Annee',     unit: 'month', cellWidth: 55, navStep: 1,    minCells: 12 },
-            three:   { label: '3 ans',     unit: 'month', cellWidth: 28, navStep: 3,    minCells: 36 }
+            three:   { label: '3 ans',     unit: 'month', cellWidth: 28, navStep: 3,    minCells: 36 },
+            // « Tout » : nombre de mois et largeur calculés par fitViewToTasks()
+            fit:     { label: 'Tout',      unit: 'month', cellWidth: 28, navStep: 3,    minCells: 1  }
         };
+        let fitMonths = 36; // nombre de mois affichés par l'échelle « Tout »
+
+        // Largeur disponible pour la frise, en pixels
+        function getAvailableTimelineWidth() {
+            const container = document.getElementById(layoutMode === 'compact' ? 'compactView' : 'timelineBody');
+            const LW = layoutMode === 'compact' ? 260 : 0;
+            return container ? (container.clientWidth || 800) - LW : 800;
+        }
+
+        // Échelle « Tout » : du mois de la première tâche affichée au mois de la dernière,
+        // ajustée à la largeur de l'écran. Recalculée quand on change de vue ou de taille.
+        function fitViewToTasks() {
+            let first = null, last = null;
+            getFilteredTasks().forEach(t => {
+                const start = getEffectiveStart(t), end = getEffectiveEnd(t);
+                if (start && (!first || start < first)) first = start;
+                if (end && (!last || end > last)) last = end;
+            });
+            if (!first) first = new Date();
+            if (!last || last < first) last = first;
+            const lastDay = addDays(last, -1); // la fin est exclue
+            // Un mois de marge de chaque côté, pour les dates écrites à côté des barres
+            const months = Math.max(3, (lastDay.getFullYear() - first.getFullYear()) * 12
+                                     + (lastDay.getMonth() - first.getMonth()) + 3);
+            fitMonths = months;
+            VIEW_CONFIG.fit.cellWidth = getAvailableTimelineWidth() / months;
+            document.documentElement.style.setProperty('--cell-width', VIEW_CONFIG.fit.cellWidth + 'px');
+            viewStartDate = new Date(first.getFullYear(), first.getMonth() - 1, 1);
+            viewDayFraction = 0;
+        }
 
         // Retourne le nombre de cellules qui remplissent la largeur disponible,
         // en garantissant un minimum de minCells.
         function getViewCellCount() {
+            if (currentView === 'fit') return fitMonths;
             const cfg = VIEW_CONFIG[currentView];
             const containerId = layoutMode === 'compact' ? 'compactView' : 'timelineBody';
             const container = document.getElementById(containerId);
@@ -2345,6 +2379,15 @@
         // VIEW & NAVIGATION
         // ═══════════════════════════════════════════════════════════════════════
         function setView(view) {
+            if (view === 'fit') {
+                // Toujours recalculé : un nouveau clic sur « Tout » réajuste après un filtre
+                currentView = 'fit';
+                document.querySelectorAll('.view-controls .btn').forEach(b => b.classList.toggle('active', b.dataset.view === 'fit'));
+                localStorage.setItem(getScopedStorageKey('taskflow_gantt_view'), 'fit');
+                fitViewToTasks();
+                render();
+                return;
+            }
             if (view === currentView) return;
             viewDayFraction = 0;
 
@@ -2436,6 +2479,11 @@
                 case 'year':
                     text = `${start.getFullYear()}`;
                     break;
+                case 'fit': {
+                    const end = addDays(start, getTotalDays() - 1);
+                    text = `${MONTHS_SHORT[start.getMonth()]} ${start.getFullYear()} – ${MONTHS_SHORT[end.getMonth()]} ${end.getFullYear()}`;
+                    break;
+                }
                 case 'three': {
                     const endYear = new Date(start.getFullYear(), start.getMonth() + n - 1, 1).getFullYear();
                     text = `${start.getFullYear()} – ${endYear}`;
@@ -2443,7 +2491,7 @@
                 }
             }
             // Début hors période ronde : afficher les dates réelles de début et de fin
-            if (currentView !== 'week' && !isSameDay(alignToPeriod(start), start)) {
+            if (currentView !== 'week' && currentView !== 'fit' && !isSameDay(alignToPeriod(start), start)) {
                 const end = addDays(start, getTotalDays() - 1);
                 const label = (d, withDay) => `${withDay ? d.getDate() + ' ' : ''}${MONTHS_SHORT[d.getMonth()]} ${d.getFullYear()}`;
                 const withDay = start.getDate() !== 1;
@@ -2842,6 +2890,7 @@
             // Mettre à jour les menus de filtre pour refléter la sélection courante
             updateFilterMenus();
             closeDetailPanel();
+            if (currentView === 'fit') fitViewToTasks(); // « Tout » s'ajuste à l'opération ouverte
             render();
         }
 
@@ -5216,7 +5265,10 @@
         let resizeTimer;
         window.addEventListener('resize', () => {
             clearTimeout(resizeTimer);
-            resizeTimer = setTimeout(() => render(), 100);
+            resizeTimer = setTimeout(() => {
+                if (currentView === 'fit') fitViewToTasks();
+                render();
+            }, 100);
         });
 
 
@@ -5331,6 +5383,7 @@
         // Jours de déplacement par pixel de molette (un cran vaut environ 100 px) :
         // 2 jours en Semaine, 1 semaine en Mois, 2 semaines en Semestre, 1 mois en 1 an, 3 mois en 3 ans.
         function getWheelPxToDays() {
+            if (currentView === 'fit') return 0.9 * fitMonths / 36; // même sensation qu'en 3 ans
             return { week: 0.02, month: 0.07, sem6: 0.15, year: 0.3, three: 0.9 }[currentView] || 0.07;
         }
 
@@ -5353,8 +5406,9 @@
 
         function handleWheelEvent(e) {
             e.preventDefault();
-            // Normaliser le delta en "pixels équivalents"
-            let px = e.deltaY;
+            // Normaliser le delta en "pixels équivalents". Maj + molette ou pavé tactile :
+            // certains navigateurs envoient un déplacement horizontal (deltaX).
+            let px = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
             if (e.deltaMode === 1) px *= 16;   // lignes → px (hauteur de ligne typique)
             if (e.deltaMode === 2) px *= 600;  // pages → px
 
@@ -5366,6 +5420,14 @@
         }
 
         function initWheelScroll() {
+            // Maj + molette (ou glissement horizontal) : déplacer dans le temps, où que soit la souris
+            document.addEventListener('wheel', (e) => {
+                if (!e.target.closest('#compactView, #timelineBody, #taskList, #timelineHeaderWrapper')) return;
+                if (!e.shiftKey && Math.abs(e.deltaX) <= Math.abs(e.deltaY)) return;
+                e.stopPropagation();
+                handleWheelEvent(e);
+            }, { capture: true, passive: false });
+
             // UNIQUEMENT sur l'en-tête des dates et la barre de défilement
             const targets = ['timelineHeaderWrapper', 'timelineMonths', 'timelineHeader'];
             targets.forEach(id => {
