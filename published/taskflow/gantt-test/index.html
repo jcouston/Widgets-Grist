@@ -1489,7 +1489,7 @@
         <button class="banner-btn" onclick="openConfigPanel()">Reconfigurer</button>
     </div>
 
-    <div style="position:fixed;bottom:10px;left:10px;z-index:3000;background:#b45309;color:#fff;padding:4px 10px;border-radius:4px;font-size:0.7rem;font-weight:700;pointer-events:none;">VERSION DE TEST - V45</div>
+    <div style="position:fixed;bottom:10px;left:10px;z-index:3000;background:#b45309;color:#fff;padding:4px 10px;border-radius:4px;font-size:0.7rem;font-weight:700;pointer-events:none;">VERSION DE TEST - V46</div>
     <div class="header-toggle-strip" id="headerToggleStrip">
         <div class="header-toggle-title">
             <strong>Gantt</strong>
@@ -1829,7 +1829,7 @@
         // ═══════════════════════════════════════════════════════════════════════
         // VERSION
         // ═══════════════════════════════════════════════════════════════════════
-        const WIDGET_VERSION = 'V45-test';
+        const WIDGET_VERSION = 'V46-test';
         console.log('[GANTT] ══ Widget version', WIDGET_VERSION, '══');
 
         // ═══════════════════════════════════════════════════════════════════════
@@ -3790,18 +3790,29 @@
             const titreAdapteEl = document.getElementById('dp-titreAdapte');
             const newTitreAdapte = titreAdapteEl ? titreAdapteEl.value.trim() : '';
 
-            // Colonnes à mettre à jour dans Grist
+            // Colonnes à mettre à jour dans Grist : seulement les champs réellement modifiés.
+            // La durée en particulier ne doit pas être relue depuis son texte si elle n'a pas
+            // changé : « 11 mois » affiché pour 336 jours pouvait être relu comme 337 jours.
+            const changed = (id) => {
+                const el = document.getElementById(id);
+                return !!el && el.value !== el.defaultValue; // defaultValue = valeur à l'ouverture
+            };
             const updates = {};
 
-            if (newPhaseId) updates[COL.titre] = newPhaseId;
-            updates[COL.titreAdapte] = newTitreAdapte; // peut être vide (efface le titre adapté)
+            if (newPhaseId && newPhaseId !== Number(task[COL.titre])) updates[COL.titre] = newPhaseId;
+            if (changed('dp-titreAdapte')) updates[COL.titreAdapte] = newTitreAdapte; // peut être vide (efface le titre adapté)
 
-            if (!hasPreds) {
+            if (!hasPreds && changed('dp-dateDebut')) {
                 // Pas de prédécesseur : dateDebut saisie manuellement
                 const dDebut = document.getElementById('dp-dateDebut')?.value;
                 if (dDebut) updates[COL.dateDebut] = dateInputToGrist(dDebut);
             }
-            if (duree) updates[COL.duree] = duree;
+            if (duree && changed('dp-duree')) updates[COL.duree] = duree;
+
+            if (!Object.keys(updates).length) {
+                showToast('Aucune modification à enregistrer', 'info');
+                return;
+            }
 
             // Mise à jour en mémoire
             Object.assign(task, updates);
