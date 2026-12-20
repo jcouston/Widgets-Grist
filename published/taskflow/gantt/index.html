@@ -560,6 +560,13 @@
             position: relative;
         }
 
+        /* Glisser pour déplacer la période affichée */
+        .timeline-body, .timeline-header { cursor: grab; }
+        .timeline-body, .timeline-header, #compactView { user-select: none; -webkit-user-select: none; }
+        body.pan-key .timeline-body * { cursor: grab !important; }
+        body.panning, body.panning * { cursor: grabbing !important; }
+        .month-cell, .day-cell { overflow: hidden; white-space: nowrap; }
+
         .timeline-grid {
             position: relative;
             min-height: 100%;
@@ -1828,7 +1835,7 @@
         // ═══════════════════════════════════════════════════════════════════════
         // VERSION
         // ═══════════════════════════════════════════════════════════════════════
-        const WIDGET_VERSION = 'V46';
+        const WIDGET_VERSION = 'V47';
         console.log('[GANTT] ══ Widget version', WIDGET_VERSION, '══');
 
         // ═══════════════════════════════════════════════════════════════════════
@@ -1962,11 +1969,11 @@
         // Le NOMBRE de cellules est calculé dynamiquement dans getViewCellCount()
         // pour remplir exactement la largeur disponible du conteneur timeline.
         const VIEW_CONFIG = {
-            week:    { label: 'Semaine',   unit: 'day',   cellWidth: 80, navStep: 7,         minCells: 7  },
-            month:   { label: 'Mois',      unit: 'day',   cellWidth: 28, navStep: 'month',   minCells: 28 },
-            sem6:    { label: 'Semestre',  unit: 'sem6',  cellWidth: 90, navStep: 'sem6',    minCells: 6  },
-            year:    { label: 'Annee',     unit: 'month', cellWidth: 55, navStep: 'year',    minCells: 12 },
-            three:   { label: '3 ans',     unit: 'month', cellWidth: 28, navStep: 'year',    minCells: 36 }
+            week:    { label: 'Semaine',   unit: 'day',   cellWidth: 80, navStep: 'week',         minCells: 7  },
+            month:   { label: 'Mois',      unit: 'day',   cellWidth: 28, navStep: 1,   minCells: 28 },
+            sem6:    { label: 'Semestre',  unit: 'sem6',  cellWidth: 90, navStep: 1,    minCells: 6  },
+            year:    { label: 'Annee',     unit: 'month', cellWidth: 55, navStep: 1,    minCells: 12 },
+            three:   { label: '3 ans',     unit: 'month', cellWidth: 28, navStep: 3,    minCells: 36 }
         };
 
         // Retourne le nombre de cellules qui remplissent la largeur disponible,
@@ -2000,6 +2007,7 @@
         let selectedProjectId = null;
         let currentView = 'year';
         let viewStartDate = new Date();
+        let viewDayFraction = 0; // vues en jours : fraction du premier jour cachée pendant un glisser
         let selectedTaskId = null;
         let lastRenderedRows = null; // dernière allRows passée à renderTimeline
         let sortMode = 'date';
@@ -2024,8 +2032,11 @@
         const dateToGrist = (d) => d ? Math.round(d.getTime() / 86400000) * 86400 : null;
         // Valeur d'un champ <input type="date"> (AAAA-MM-JJ) → minuit UTC
         const dateInputToGrist = (s) => s ? Date.parse(s + 'T00:00:00Z') / 1000 : null;
-        const formatDate = (d) => d ? new Intl.DateTimeFormat('fr-FR', { day: '2-digit', month: 'short', year: 'numeric' }).format(d) : '-';
-        const formatDateShort = (d) => d ? new Intl.DateTimeFormat('fr-FR', { day: '2-digit', month: 'short' }).format(d) : '-';
+        // Créés une seule fois : les recréer pour chaque tâche ralentissait l'affichage
+        const DATE_FORMAT       = new Intl.DateTimeFormat('fr-FR', { day: '2-digit', month: 'short', year: 'numeric' });
+        const DATE_FORMAT_SHORT = new Intl.DateTimeFormat('fr-FR', { day: '2-digit', month: 'short' });
+        const formatDate = (d) => d ? DATE_FORMAT.format(d) : '-';
+        const formatDateShort = (d) => d ? DATE_FORMAT_SHORT.format(d) : '-';
         const formatDateBar   = (d) => d ? String(d.getDate()).padStart(2,'0') + '/' + String(d.getMonth()+1).padStart(2,'0') : '';
 
         // Parse une saisie libre de durée → jours
@@ -2226,33 +2237,59 @@
             return Math.ceil((((t - year) / 86400000) + 1) / 7);
         }
 
+        // Premier jour affiché. Il peut tomber n'importe quel jour : la première cellule
+        // (le mois, dans les vues en mois) est alors partiellement visible.
         function getViewStartDate() {
+            return new Date(viewStartDate.getFullYear(), viewStartDate.getMonth(), viewStartDate.getDate());
+        }
+
+        // Début de période « rond » contenant la date, selon l'échelle (bouton Auj., ouverture)
+        function alignToPeriod(date) {
             switch (currentView) {
-                case 'week':  return getStartOfWeek(viewStartDate);
-                case 'month': return getStartOfMonth(viewStartDate);
-                case 'sem6':  return new Date(viewStartDate.getFullYear(), Math.floor(viewStartDate.getMonth()/6)*6, 1);
-                case 'year':  return getStartOfYear(viewStartDate);
-                case 'three': return getStartOfYear(viewStartDate);
-                default:      return getStartOfMonth(viewStartDate);
+                case 'week':  return getStartOfWeek(date);
+                case 'sem6':  return new Date(date.getFullYear(), Math.floor(date.getMonth() / 6) * 6, 1);
+                case 'month': return getStartOfMonth(date);
+                default:      return getStartOfYear(date); // 1 an, 3 ans
             }
         }
 
-        function getTotalDays() {
-            const cfg = VIEW_CONFIG[currentView];
+        // Vrai si une cellule représente un mois (Semestre, 1 an, 3 ans), faux si c'est un jour
+        function isMonthScale() {
+            return VIEW_CONFIG[currentView].unit !== 'day';
+        }
+
+        // Partie de la première cellule cachée à gauche, en pixels
+        function getViewOffsetPx() {
+            const cw = VIEW_CONFIG[currentView].cellWidth;
+            if (!isMonthScale()) return viewDayFraction * cw;
+            const start = getViewStartDate();
+            const daysInMonth = new Date(start.getFullYear(), start.getMonth() + 1, 0).getDate();
+            return (start.getDate() - 1) / daysInMonth * cw;
+        }
+
+        // Cellules affichées : { date, width }. La largeur totale reste n × cellWidth ; si la
+        // première cellule est coupée, une cellule de plus complète la droite.
+        function getViewCells() {
+            const cw = VIEW_CONFIG[currentView].cellWidth;
+            const start = getViewStartDate();
             const n = getViewCellCount();
-            if (cfg.unit === 'day')   return n;
-            if (cfg.unit === 'sem6')  return n * 30; // approximation pour les checks de visibilité
-            if (cfg.unit === 'month') {
-                // Compter les vrais jours sur les n mois depuis le début de la vue
-                const start = getViewStartDate();
-                let days = 0;
-                for (let i = 0; i < n; i++) {
-                    const m = new Date(start.getFullYear(), start.getMonth() + i + 1, 0);
-                    days += m.getDate();
-                }
-                return days;
+            const offset = getViewOffsetPx();
+            const cells = [];
+            for (let i = 0; i < n + (offset > 0 ? 1 : 0); i++) {
+                const date = isMonthScale()
+                    ? new Date(start.getFullYear(), start.getMonth() + i, 1)
+                    : addDays(start, i);
+                cells.push({ date, width: offset === 0 ? cw : i === 0 ? cw - offset : i === n ? offset : cw });
             }
-            return n;
+            return cells;
+        }
+
+        // Nombre de jours affichés
+        function getTotalDays() {
+            const n = getViewCellCount();
+            if (!isMonthScale()) return n + (viewDayFraction > 0 ? 1 : 0);
+            const start = getViewStartDate();
+            return getDaysDiff(start, new Date(start.getFullYear(), start.getMonth() + n, start.getDate()));
         }
 
         function getPixelsPerDay() {
@@ -2265,24 +2302,38 @@
             return cfg.cellWidth;
         }
 
-        // Convertit une date en position X en pixels pour les vues dont chaque
-        // cellule représente un mois (Semestre, 1 an et 3 ans).
-        // Chaque cellule = 1 mois de largeur fixe cfg.cellWidth.
-        // La date est positionnée proportionnellement dans son mois (jours réels).
-        function dateToPxMonth(date) {
-            const cfg = VIEW_CONFIG[currentView];
+        // Position X d'une date, en pixels depuis le bord gauche de la frise.
+        // Vues en mois : chaque mois a la même largeur, la date y est placée selon son jour.
+        function dateToX(date) {
+            const cw = VIEW_CONFIG[currentView].cellWidth;
             const start = getViewStartDate();
-            const n = getViewCellCount();
-            // Index du mois de la date par rapport au mois de début
+            const offset = getViewOffsetPx();
+            if (!isMonthScale()) return getDaysDiff(start, date) * cw - offset;
             const monthIndex = (date.getFullYear() - start.getFullYear()) * 12
                              + (date.getMonth()    - start.getMonth());
-            if (monthIndex < 0) return 0;
-            if (monthIndex >= n) return n * cfg.cellWidth;
-            // Jours dans ce mois
             const daysInMonth = new Date(date.getFullYear(), date.getMonth() + 1, 0).getDate();
-            // Position dans le mois (0-based)
-            const dayInMonth = date.getDate() - 1;
-            return monthIndex * cfg.cellWidth + (dayInMonth / daysInMonth) * cfg.cellWidth;
+            const x = monthIndex * cw + (date.getDate() - 1) / daysInMonth * cw - offset;
+            return Math.min(Math.max(x, 0), getViewCellCount() * cw);
+        }
+
+        // Décale le début affiché de px pixels (positif = vers le futur) à partir d'une
+        // position de départ { date, fraction }.
+        function shiftViewByPixels(origin, px) {
+            const cells = px / VIEW_CONFIG[currentView].cellWidth;
+            const d = origin.date;
+            if (isMonthScale()) {
+                const daysInMonth = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
+                const pos = (d.getDate() - 1) / daysInMonth + cells;
+                const months = Math.floor(pos);
+                const first = new Date(d.getFullYear(), d.getMonth() + months, 1);
+                const dim = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate();
+                viewStartDate = new Date(first.getFullYear(), first.getMonth(), 1 + Math.round((pos - months) * dim));
+                viewDayFraction = 0;
+            } else {
+                const pos = origin.fraction + cells;
+                viewStartDate = addDays(d, Math.floor(pos));
+                viewDayFraction = pos - Math.floor(pos);
+            }
         }
 
         // ═══════════════════════════════════════════════════════════════════════
@@ -2290,6 +2341,7 @@
         // ═══════════════════════════════════════════════════════════════════════
         function setView(view) {
             if (view === currentView) return;
+            viewDayFraction = 0;
 
             // 1. Calculer la date centrale de la vue ACTUELLE avant tout changement
             const prevCfg   = VIEW_CONFIG[currentView];
@@ -2321,7 +2373,7 @@
                 viewStartDate = addDays(centerDate, -halfDays);
             } else if (newCfg.unit === 'sem6') {
                 const d = addDays(centerDate, -halfDays);
-                viewStartDate = new Date(d.getFullYear(), Math.floor(d.getMonth()/6)*6, 1);
+                viewStartDate = new Date(d.getFullYear(), d.getMonth(), 1);
             } else if (newCfg.unit === 'month') {
                 // Reculer halfDays jours depuis centerDate, puis aller au 1er du mois
                 const d = addDays(centerDate, -halfDays);
@@ -2331,32 +2383,27 @@
             render();
         }
 
+        // Flèches : une semaine (vue Semaine) ou navStep mois, en retombant sur un début de
+        // semaine ou de mois. Si la vue commence en cours de période, ◀ revient d'abord au début.
         function navigate(dir) {
-            const cfg = VIEW_CONFIG[currentView];
-            if (typeof cfg.navStep === 'number') {
-                viewStartDate = addDays(viewStartDate, dir * cfg.navStep);
-            } else if (cfg.navStep === 'month') {
-                viewStartDate = new Date(viewStartDate.getFullYear(), viewStartDate.getMonth() + dir, 1);
-            } else if (cfg.navStep === 'sem6') {
-                viewStartDate = new Date(viewStartDate.getFullYear(), viewStartDate.getMonth() + dir * 6, 1);
-            } else if (cfg.navStep === 'year') {
-                viewStartDate = new Date(viewStartDate.getFullYear() + dir, 0, 1);
+            const start = getViewStartDate();
+            const step = VIEW_CONFIG[currentView].navStep;
+            viewDayFraction = 0;
+            if (step === 'week') {
+                const monday = getStartOfWeek(start);
+                viewStartDate = dir < 0 && !isSameDay(monday, start) ? monday : addDays(monday, dir * 7);
+            } else {
+                const first = getStartOfMonth(start);
+                viewStartDate = dir < 0 && start.getDate() !== 1
+                    ? first
+                    : new Date(first.getFullYear(), first.getMonth() + dir * step, 1);
             }
             render();
         }
 
         function goToToday() {
-            const today = new Date();
-            if (currentView === 'week') {
-                viewStartDate = getStartOfWeek(today);
-            } else if (currentView === 'sem6') {
-                viewStartDate = new Date(today.getFullYear(), Math.floor(today.getMonth()/6)*6, 1);
-            } else if (currentView === 'month') {
-                viewStartDate = new Date(today.getFullYear(), today.getMonth(), 1);
-            } else {
-                // year, three
-                viewStartDate = new Date(today.getFullYear(), 0, 1);
-            }
+            viewStartDate = alignToPeriod(new Date());
+            viewDayFraction = 0;
             render();
         }
 
@@ -2389,6 +2436,13 @@
                     text = `${start.getFullYear()} – ${endYear}`;
                     break;
                 }
+            }
+            // Début hors période ronde : afficher les dates réelles de début et de fin
+            if (currentView !== 'week' && !isSameDay(alignToPeriod(start), start)) {
+                const end = addDays(start, getTotalDays() - 1);
+                const label = (d, withDay) => `${withDay ? d.getDate() + ' ' : ''}${MONTHS_SHORT[d.getMonth()]} ${d.getFullYear()}`;
+                const withDay = start.getDate() !== 1;
+                text = `${label(start, withDay)} – ${label(end, withDay)}`;
             }
             // En mode single avec filtre projet unique, afficher le nom
             if (layoutMode === 'single' && filters.projects !== null && filters.projects.length === 1) {
@@ -2711,6 +2765,17 @@
             }
         }
 
+        // Redessine après un simple déplacement dans le temps : la liste des tâches ne change pas
+        function renderPeriod() {
+            updatePeriodLabel();
+            if (layoutMode === 'compact') {
+                renderCompact();
+            } else {
+                renderTimelineHeader();
+                renderTimeline();
+            }
+        }
+
         // ─── Changement de layout mode ─────────────────────────────────────────
         // Filtres de la vue compacte, mis de côté pendant la visite de la vue Projet
         let compactFilters = { projects: null, assignees: null };
@@ -2777,79 +2842,38 @@
 
         function renderTimelineHeader() {
             const cfg = VIEW_CONFIG[currentView];
-            const start = getViewStartDate();
             const today = new Date(); today.setHours(0, 0, 0, 0);
-            const n = getViewCellCount();
             let topHtml = '', botHtml = '';
 
-            if (cfg.unit === 'day') {
-                // ── Semaine & Mois ──────────────────────────────────────────
-                // Haut : "Mois Année" ex: "Fév 2025"
-                // Bas  : numéro du jour ; vue Semaine ajoute le nom du jour abrégé
-                const isWeekView = currentView === 'week';
-                let curLabel = '', curWidth = 0;
-                for (let i = 0; i < n; i++) {
-                    const d = addDays(start, i);
-                    const label = `${MONTHS_SHORT[d.getMonth()]} ${d.getFullYear()}`;
-                    if (label !== curLabel) {
-                        if (curLabel) topHtml += `<div class="month-cell" style="width:${curWidth * cfg.cellWidth}px">${curLabel}</div>`;
-                        curLabel = label; curWidth = 1;
-                    } else { curWidth++; }
+            // Haut : mois + année (vues en jours), semestre, ou année. Bas : jour ou mois abrégé.
+            const isWeekView = currentView === 'week';
+            let curLabel = null, curWidth = 0;
+            const flush = () => { if (curLabel !== null) topHtml += `<div class="month-cell" style="width:${curWidth}px">${curWidth >= 30 ? curLabel : ''}</div>`; };
+            getViewCells().forEach(({ date: d, width }) => {
+                const label = cfg.unit === 'day'  ? `${MONTHS_SHORT[d.getMonth()]} ${d.getFullYear()}`
+                            : cfg.unit === 'sem6' ? `${d.getFullYear()} — S${Math.floor(d.getMonth() / 6) + 1}`
+                            : String(d.getFullYear());
+                if (label !== curLabel) { flush(); curLabel = label; curWidth = 0; }
+                curWidth += width;
 
-                    const isToday = isSameDay(d, today);
-                    const weekend = isWeekend(d);
-                    let cls = 'day-cell';
-                    if (weekend) cls += ' weekend';
-                    if (isToday) cls += ' today';
+                let cls = 'day-cell', style = `width:${width}px;min-width:${width}px`, cellText;
+                if (cfg.unit === 'day') {
+                    if (isWeekend(d)) cls += ' weekend';
+                    if (isSameDay(d, today)) cls += ' today';
                     if (d.getDate() === 1) cls += ' month-start';
+                    style += ';line-height:1.3';
                     // Vue Semaine : nom du jour au-dessus du numéro
-                    const cellText = isWeekView
+                    cellText = isWeekView
                         ? `<span style="font-size:0.6rem;opacity:0.7;display:block">${DAYS_SHORT[d.getDay()]}</span>${d.getDate()}`
                         : String(d.getDate());
-                    botHtml += `<div class="${cls}" style="width:${cfg.cellWidth}px;min-width:${cfg.cellWidth}px;line-height:1.3">${cellText}</div>`;
+                } else {
+                    if (d.getMonth() === today.getMonth() && d.getFullYear() === today.getFullYear()) cls += ' today';
+                    if (cfg.unit === 'sem6' && d.getMonth() % 6 === 0) cls += ' month-start';
+                    cellText = width >= 24 ? MONTHS_SHORT[d.getMonth()] : '';
                 }
-                topHtml += `<div class="month-cell" style="width:${curWidth * cfg.cellWidth}px">${curLabel}</div>`;
-
-            } else if (cfg.unit === 'sem6') {
-                // ── Semestre ────────────────────────────────────────────────
-                // Haut : Année + numéro semestre  ex: "2025 — S1"
-                // Bas  : mois abrégés (Jan Fév … Juin | Juil … Déc)
-                let md = new Date(start.getFullYear(), start.getMonth(), 1);
-                let curSem = '', semWidth = 0;
-                for (let i = 0; i < n; i++) {
-                    const y  = md.getFullYear();
-                    const s  = Math.floor(md.getMonth() / 6) + 1;
-                    const semLabel = `${y} — S${s}`;
-                    if (semLabel !== curSem) {
-                        if (curSem) topHtml += `<div class="month-cell" style="width:${semWidth * cfg.cellWidth}px">${curSem}</div>`;
-                        curSem = semLabel; semWidth = 1;
-                    } else { semWidth++; }
-                    const curr = md.getMonth() === today.getMonth() && md.getFullYear() === today.getFullYear();
-                    // Début de semestre : séparateur visuel
-                    const isSemStart = md.getMonth() === 0 || md.getMonth() === 6;
-                    botHtml += `<div class="day-cell${curr ? ' today' : ''}${isSemStart ? ' month-start' : ''}" style="width:${cfg.cellWidth}px;min-width:${cfg.cellWidth}px">${MONTHS_SHORT[md.getMonth()]}</div>`;
-                    md = new Date(md.getFullYear(), md.getMonth() + 1, 1);
-                }
-                topHtml += `<div class="month-cell" style="width:${semWidth * cfg.cellWidth}px">${curSem}</div>`;
-
-            } else if (cfg.unit === 'month') {
-                // ── 1 An & 3 Ans ────────────────────────────────────────────
-                // Haut : Année
-                // Bas  : mois abrégé
-                let md = new Date(start.getFullYear(), start.getMonth(), 1);
-                let curYear = -1, yearCells = 0;
-                for (let i = 0; i < n; i++) {
-                    const y = md.getFullYear();
-                    if (y !== curYear) {
-                        if (curYear !== -1) topHtml += `<div class="month-cell" style="width:${yearCells * cfg.cellWidth}px">${curYear}</div>`;
-                        curYear = y; yearCells = 1;
-                    } else { yearCells++; }
-                    const curr = md.getMonth() === today.getMonth() && md.getFullYear() === today.getFullYear();
-                    botHtml += `<div class="day-cell${curr ? ' today' : ''}" style="width:${cfg.cellWidth}px;min-width:${cfg.cellWidth}px">${MONTHS_SHORT[md.getMonth()]}</div>`;
-                    md = new Date(md.getFullYear(), md.getMonth() + 1, 1);
-                }
-                topHtml += `<div class="month-cell" style="width:${yearCells * cfg.cellWidth}px">${curYear}</div>`;
-            }
+                botHtml += `<div class="${cls}" style="${style}">${cellText}</div>`;
+            });
+            flush();
 
             document.getElementById('timelineMonths').innerHTML = topHtml;
             document.getElementById('timelineMonths').style.display = 'flex';
@@ -2954,7 +2978,7 @@
             const start = getViewStartDate();
             const today = new Date(); today.setHours(0,0,0,0);
             const n = getViewCellCount();
-            const pxPerDay = getPixelsPerDay();
+            const cells = getViewCells();
             const totalDays = getTotalDays();
             const totalWidth = n * cfg.cellWidth;
             const LW = 260; // largeur colonne label
@@ -2972,21 +2996,14 @@
             const orphans = filteredTasks.filter(t => !t[COL.projet]);
 
             // Helper cellules de fond
+            const cellsHtml = makeCells();
             function makeCells() {
-                let c = '';
-                if (cfg.unit === 'day') {
-                    for (let j = 0; j < n; j++) {
-                        const d = addDays(start, j);
-                        let cls = 'grid-cell';
-                        if (isWeekend(d)) cls += ' weekend';
-                        if (d.getDate() === 1) cls += ' month-start';
-                        c += `<div class="${cls}" style="width:${cfg.cellWidth}px;height:100%;flex-shrink:0;"></div>`;
-                    }
-                } else {
-                    for (let j = 0; j < n; j++)
-                        c += `<div class="grid-cell" style="width:${cfg.cellWidth}px;height:100%;flex-shrink:0;"></div>`;
-                }
-                return c;
+                return cells.map(({ date: d, width }) => {
+                    let cls = 'grid-cell';
+                    if (cfg.unit === 'day' && isWeekend(d)) cls += ' weekend';
+                    if (cfg.unit === 'day' && d.getDate() === 1) cls += ' month-start';
+                    return `<div class="${cls}" style="width:${width}px;min-width:${width}px;height:100%;flex-shrink:0;"></div>`;
+                }).join('');
             }
 
             // Helper barres
@@ -3004,16 +3021,8 @@
                     const s0 = getDaysDiff(start, tStart);
                     const e0 = getDaysDiff(start, tEnd);
                     if (e0 < 0 || s0 > totalDays) return;
-                    // Positionnement précis pour toutes les vues à cellules mensuelles.
-                    let left, right;
-                    if (cfg.unit === 'month' || cfg.unit === 'sem6') {
-                        left  = tStart < start ? 0 : dateToPxMonth(tStart);
-                        right = dateToPxMonth(tEnd);
-                        right = Math.min(right, n * cfg.cellWidth);
-                    } else {
-                        left  = Math.max(0, s0) * pxPerDay;
-                        right = Math.min(e0, totalDays) * pxPerDay;
-                    }
+                    const left  = Math.max(dateToX(tStart), 0);
+                    const right = Math.min(dateToX(tEnd), totalWidth);
                     const width = Math.max(right - left, 4);
                     const colour = getTaskCouleur(t) || 'var(--primary)';
                     const titre  = escapeHtml(getTaskTitre(t));
@@ -3042,63 +3051,43 @@
             }
 
             const todayOff = getDaysDiff(start, today);
-            const todayLeft = (cfg.unit === 'month' || cfg.unit === 'sem6') ? dateToPxMonth(today) : todayOff * pxPerDay;
+            const todayLeft = dateToX(today);
             const todayLine = todayOff >= 0 && todayOff < totalDays
                 ? `<div class="compact-today-line" style="left:${todayLeft}px"></div>` : '';
 
             // ── Construire l'en-tête compact ──────────────────────────────────────
             // Mois + jours alignés sur la zone timeline (après le label)
-            let hMonths = '', hDays = '';
-            if (cfg.unit === 'day') {
-                let curMonth = -1, mDays = 0;
-                for (let i = 0; i < n; i++) {
-                    const d = addDays(start, i);
-                    const m = d.getMonth();
-                    if (m !== curMonth) {
-                        if (curMonth !== -1) hMonths += `<div class="month-cell" style="width:${mDays * cfg.cellWidth}px">${MONTHS_SHORT[curMonth]}</div>`;
-                        curMonth = m; mDays = 1;
-                    } else mDays++;
-                    const isToday = isSameDay(d, today);
-                    let cls = 'day-cell' + (isWeekend(d) ? ' weekend' : '') + (isToday ? ' today' : '') + (d.getDate() === 1 ? ' month-start' : '');
-                    hDays += `<div class="${cls}" style="width:${cfg.cellWidth}px;min-width:${cfg.cellWidth}px">${cfg.cellWidth >= 22 ? d.getDate() : ''}</div>`;
+            let hMonths = '', hDays = '', curLabel = null, curWidth = 0;
+            const flush = () => { if (curLabel !== null) hMonths += `<div class="month-cell" style="width:${curWidth}px">${curWidth >= 22 ? curLabel : ''}</div>`; };
+            cells.forEach(({ date: d, width }) => {
+                const label = cfg.unit === 'day' ? MONTHS_SHORT[d.getMonth()] : String(d.getFullYear());
+                if (label !== curLabel) { flush(); curLabel = label; curWidth = 0; }
+                curWidth += width;
+                let cls = 'day-cell', text;
+                if (cfg.unit === 'day') {
+                    cls += (isWeekend(d) ? ' weekend' : '') + (isSameDay(d, today) ? ' today' : '') + (d.getDate() === 1 ? ' month-start' : '');
+                    text = width >= 22 ? d.getDate() : '';
+                } else {
+                    if (d.getMonth() === today.getMonth() && d.getFullYear() === today.getFullYear()) cls += ' today';
+                    text = width >= 24 ? MONTHS_SHORT[d.getMonth()] : '';
                 }
-                hMonths += `<div class="month-cell" style="width:${mDays * cfg.cellWidth}px">${MONTHS_SHORT[curMonth]}</div>`;
-            } else if (cfg.unit === 'week') {
-                let ws = getStartOfWeek(start), curY = -1, yCells = 0;
-                for (let i = 0; i < n; i++) {
-                    const y = ws.getFullYear();
-                    if (y !== curY) { if (curY !== -1) hMonths += `<div class="month-cell" style="width:${yCells * cfg.cellWidth}px">${curY}</div>`; curY = y; yCells = 1; } else yCells++;
-                    const wn = getWeekNumber(ws);
-                    const curr = getWeekNumber(today) === wn && ws.getFullYear() === today.getFullYear();
-                    hDays += `<div class="day-cell${curr ? ' today' : ''}" style="width:${cfg.cellWidth}px;min-width:${cfg.cellWidth}px">${ws.getDate() <= 7 ? MONTHS_SHORT[ws.getMonth()] : 'S'+wn}</div>`;
-                    ws = addDays(ws, 7);
-                }
-                hMonths += `<div class="month-cell" style="width:${yCells * cfg.cellWidth}px">${curY}</div>`;
-            } else {
-                let md = new Date(start.getFullYear(), start.getMonth(), 1), curY = -1, yCells = 0;
-                for (let i = 0; i < n; i++) {
-                    const y = md.getFullYear();
-                    if (y !== curY) { if (curY !== -1) hMonths += `<div class="month-cell" style="width:${yCells * cfg.cellWidth}px">${curY}</div>`; curY = y; yCells = 1; } else yCells++;
-                    const curr = md.getMonth() === today.getMonth() && md.getFullYear() === today.getFullYear();
-                    hDays += `<div class="day-cell${curr ? ' today' : ''}" style="width:${cfg.cellWidth}px;min-width:${cfg.cellWidth}px">${MONTHS_SHORT[md.getMonth()]}</div>`;
-                    md = new Date(md.getFullYear(), md.getMonth() + 1, 1);
-                }
-                hMonths += `<div class="month-cell" style="width:${yCells * cfg.cellWidth}px">${curY}</div>`;
-            }
+                hDays += `<div class="${cls}" style="width:${width}px;min-width:${width}px">${text}</div>`;
+            });
+            flush();
 
             // ── Construire les lignes ─────────────────────────────────────────────
             let rowsHtml = '';
             sortedProjectsWithTasks.forEach(proj => {
                 const pts = tasksByProject[proj.id];
                 rowsHtml += `
-                <div class="compact-project-row" data-project-id="${proj.id}" title="Ouvrir la vue Projet"
+                <div class="compact-project-row" data-project-id="${proj.id}" title="Cliquer : ouvrir la vue Projet — Glisser : déplacer la période"
                      onclick="selectCompactProject(${proj.id})"
                      style="display:flex;height:${ROW_H}px;border-bottom:1px solid var(--border);">
                     <div class="compact-label" style="width:${LW}px;min-width:${LW}px;position:sticky;left:0;z-index:3;border-right:1px solid var(--border);">
                         <div class="compact-label-nom">${escapeHtml(proj[COL_OPS.nom])}</div>
                     </div>
                     <div class="compact-grid" style="position:relative;width:${totalWidth}px;min-width:${totalWidth}px;height:${ROW_H}px;overflow:hidden;display:flex;">
-                        ${makeCells()}
+                        ${cellsHtml}
                         ${makeBars(pts, proj.id)}
                         ${todayLine}
                     </div>
@@ -3113,7 +3102,7 @@
                         <div class="compact-label-meta">${orphans.length} phase${orphans.length > 1 ? 's' : ''}</div>
                     </div>
                     <div class="compact-grid" style="position:relative;width:${totalWidth}px;min-width:${totalWidth}px;height:${ROW_H}px;overflow:hidden;display:flex;">
-                        ${makeCells()}
+                        ${cellsHtml}
                         ${makeBars(orphans)}
                         ${todayLine}
                     </div>
@@ -3158,7 +3147,7 @@
             const filtered = getFilteredTasks();
             const n = getViewCellCount();
             const totalDays = getTotalDays();
-            const pxPerDay = getPixelsPerDay();
+            const viewCells = getViewCells();
             const totalWidth = n * cfg.cellWidth;
 
             grid.style.width = totalWidth + 'px';
@@ -3170,22 +3159,13 @@
 
             // Grid rows (une par ligne, header ou tâche)
             rows.forEach((row, i) => {
-                let cells = '';
                 const isHeader = row.type === 'header';
-                if (cfg.unit === 'day') {
-                    for (let j = 0; j < n; j++) {
-                        const d = addDays(start, j);
-                        let cls = 'grid-cell' + (isHeader ? ' group-header-cell' : '');
-                        if (!isHeader && isWeekend(d)) cls += ' weekend';
-                        if (d.getDate() === 1) cls += ' month-start';
-                        cells += `<div class="${cls}" style="width:${cfg.cellWidth}px"></div>`;
-                    }
-                } else {
-                    for (let j = 0; j < n; j++) {
-                        const cls = 'grid-cell' + (isHeader ? ' group-header-cell' : '');
-                        cells += `<div class="${cls}" style="width:${cfg.cellWidth}px"></div>`;
-                    }
-                }
+                const cells = viewCells.map(({ date: d, width }) => {
+                    let cls = 'grid-cell' + (isHeader ? ' group-header-cell' : '');
+                    if (cfg.unit === 'day' && !isHeader && isWeekend(d)) cls += ' weekend';
+                    if (cfg.unit === 'day' && d.getDate() === 1) cls += ' month-start';
+                    return `<div class="${cls}" style="width:${width}px;min-width:${width}px"></div>`;
+                }).join('');
                 html += `<div class="grid-row${isHeader ? ' group-row' : ''}" data-row="${i}">${cells}</div>`;
             });
 
@@ -3205,8 +3185,6 @@
 
                 if (endOff < 0 || startOff > totalDays) return;
 
-                const visStart = Math.max(startOff, 0);
-                const visEnd = Math.min(endOff, totalDays - 1);
                 const p = getTaskPriority(t);
                 const sel = t.id === selectedTaskId ? ' selected' : '';
                 const top = i * ROW_H + 11;
@@ -3215,7 +3193,7 @@
                 const barStyle = barColor ? `background:${barColor};` : '';
 
                 if (isJalon(t)) {
-                    const left = (cfg.unit === 'month' || cfg.unit === 'sem6') ? dateToPxMonth(taskStart) : startOff * pxPerDay;
+                    const left = dateToX(taskStart);
                     if (startOff >= 0 && startOff < totalDays) {
                         const diamondStyle = barColor ? `background:${barColor};` : '';
                         html += `
@@ -3227,16 +3205,8 @@
                         `;
                     }
                 } else {
-                    let left, width;
-                    if (cfg.unit === 'month' || cfg.unit === 'sem6') {
-                        left  = taskStart < start ? 0 : dateToPxMonth(taskStart);
-                        const rightPx = Math.min(dateToPxMonth(taskEnd), n * cfg.cellWidth);
-                        width = Math.max(rightPx - left, 4);
-                    } else {
-                        left  = visStart * pxPerDay;
-                        width = (visEnd - visStart) * pxPerDay;
-                        if (width < 4) width = 4;
-                    }
+                    const left  = Math.max(dateToX(taskStart), 0);
+                    const width = Math.max(Math.min(dateToX(taskEnd), totalWidth) - left, 4);
 
                     const prog = t[COL.progression] || 0;
                     const dStart = formatDateBar(taskStart);
@@ -3286,7 +3256,7 @@
             // Today line
             const todayOff = getDaysDiff(start, today);
             if (todayOff >= 0 && todayOff < totalDays) {
-                const todayLeft = (cfg.unit === 'month' || cfg.unit === 'sem6') ? dateToPxMonth(today) : todayOff * pxPerDay;
+                const todayLeft = dateToX(today);
                 html += `<div class="today-line" style="left: ${todayLeft}px;"></div>`;
             }
 
@@ -3323,9 +3293,7 @@
             const svg = document.getElementById('dependenciesLayer');
             if (!svg) return;
 
-            const cfg = VIEW_CONFIG[currentView];
             const ROW_H = 44;
-            const pxPerDay = getPixelsPerDay();
             let paths = '';
 
             // Construire un map taskId → index de ligne réel (dans allRows)
@@ -3359,9 +3327,9 @@
                     const taskStart = getEffectiveStart(t);
                     if (!depEnd || !taskStart) return;
 
-                    const x1 = (cfg.unit === 'month' || cfg.unit === 'sem6') ? dateToPxMonth(depEnd) : getDaysDiff(start, depEnd) * pxPerDay;
+                    const x1 = dateToX(depEnd);
                     const y1 = depIdx * ROW_H + 22;
-                    const x2 = (cfg.unit === 'month' || cfg.unit === 'sem6') ? dateToPxMonth(taskStart) : getDaysDiff(start, taskStart) * pxPerDay;
+                    const x2 = dateToX(taskStart);
                     const y2 = (rowIndexOf[t.id] ?? i) * ROW_H + 22;
 
                     const midX = (x1 + x2) / 2;
@@ -3388,6 +3356,9 @@
                 taskList.scrollTop = body.scrollTop;
             };
 
+            if (syncScroll.ready) return; // écouteurs posés une seule fois
+            syncScroll.ready = true;
+
             // Rediriger le scroll molette sur la task-list vers le timelineBody
             taskList.addEventListener('wheel', (e) => {
                 e.preventDefault();
@@ -3406,6 +3377,7 @@
         // TOOLTIP
         // ═══════════════════════════════════════════════════════════════════════
         function showTooltip(e) {
+            if (panState && panState.moved) return; // pas d'infobulle pendant un glisser
             const tt = document.getElementById('tooltip');
             const bar = e.currentTarget;
             tt.querySelector('.tooltip-title').textContent = bar.dataset.title;
@@ -5247,45 +5219,128 @@
         });
 
         // ═══════════════════════════════════════════════════════════════════════
+        // GLISSER — déplacer la période affichée avec la souris
+        // ═══════════════════════════════════════════════════════════════════════
+        // Vue Compact : depuis n'importe où (les barres n'y sont pas modifiables).
+        // Vue Projet  : depuis le fond ; une barre déplace la tâche, sauf si Espace est maintenu.
+        // Sous PAN_THRESHOLD pixels, le geste reste un clic ordinaire.
+        const PAN_THRESHOLD = 5;
+        let panState = null;       // { x, y, origin, scroller, scrollTop, moved }
+        let panRafId = null;
+        let panKeyHeld = false;    // barre d'espace maintenue
+        let panJustEnded = false;  // le clic qui suit un glisser doit être ignoré
+
+        function onPanStart(e) {
+            if (e.button !== 0) return;
+            const compact = e.target.closest('#compactView');
+            const area = compact || e.target.closest('#timelineBody, #timelineHeaderWrapper');
+            if (!area) return;
+            // Ignorer les barres de défilement
+            const box = area.getBoundingClientRect();
+            if (e.clientX - box.left >= area.clientLeft + area.clientWidth ||
+                e.clientY - box.top  >= area.clientTop  + area.clientHeight) return;
+            if (!compact && !panKeyHeld && e.target.closest('.gantt-bar')) return; // déplacer la tâche
+            if (panKeyHeld) e.stopPropagation(); // ne pas déplacer aussi la tâche
+
+            const scroller = compact || document.getElementById('timelineBody');
+            panState = {
+                x: e.clientX, y: e.clientY, moved: false, scroller, scrollTop: scroller.scrollTop,
+                origin: { date: getViewStartDate(), fraction: viewDayFraction }
+            };
+        }
+
+        function onPanMove(e) {
+            if (!panState) return;
+            if (!(e.buttons & 1)) { onPanEnd(); return; } // bouton relâché hors du widget
+            const dx = e.clientX - panState.x, dy = e.clientY - panState.y;
+            if (!panState.moved) {
+                if (Math.hypot(dx, dy) < PAN_THRESHOLD) return;
+                panState.moved = true;
+                document.body.classList.add('panning');
+                hideTooltip();
+            }
+            panState.dx = dx;
+            panState.dy = dy;
+            if (!panRafId) panRafId = requestAnimationFrame(applyPan);
+        }
+
+        function applyPan() {
+            panRafId = null;
+            if (!panState || !panState.moved) return;
+            const before = viewStartDate.getTime() + viewDayFraction;
+            shiftViewByPixels(panState.origin, -panState.dx);
+            if (viewStartDate.getTime() + viewDayFraction !== before) renderPeriod();
+            panState.scroller.scrollTop = panState.scrollTop - panState.dy;
+        }
+
+        function onPanEnd() {
+            if (!panState) return;
+            if (panState.moved) {
+                if (panRafId) { cancelAnimationFrame(panRafId); }
+                applyPan();
+                // Vues en jours : s'arrêter sur un jour entier, le plus proche
+                if (viewDayFraction) {
+                    if (viewDayFraction >= 0.5) viewStartDate = addDays(viewStartDate, 1);
+                    viewDayFraction = 0;
+                    renderPeriod();
+                }
+                document.body.classList.remove('panning');
+                panJustEnded = true;
+                setTimeout(() => { panJustEnded = false; }, 0);
+            }
+            panState = null;
+        }
+
+        function initPan() {
+            document.addEventListener('mousedown', onPanStart, true);
+            window.addEventListener('mousemove', onPanMove);
+            window.addEventListener('mouseup', onPanEnd);
+            // Le clic émis à la fin d'un glisser ne doit ni ouvrir un projet ni fermer le panneau
+            window.addEventListener('click', (e) => {
+                if (!panJustEnded) return;
+                panJustEnded = false;
+                e.stopPropagation();
+                e.preventDefault();
+            }, true);
+
+            const setPanKey = (held) => {
+                panKeyHeld = held;
+                document.body.classList.toggle('pan-key', held);
+            };
+            document.addEventListener('keydown', (e) => {
+                if (e.code !== 'Space' || layoutMode !== 'single') return;
+                if (e.target.closest('input, textarea, select, button, a, [contenteditable]')) return;
+                e.preventDefault(); // pas de défilement de la page
+                setPanKey(true);
+            });
+            document.addEventListener('keyup', (e) => { if (e.code === 'Space') setPanKey(false); });
+            window.addEventListener('blur', () => setPanKey(false));
+        }
+
+        // ═══════════════════════════════════════════════════════════════════════
         // MOLETTE DE SOURIS — navigation horizontale dans la frise
         // ═══════════════════════════════════════════════════════════════════════
 
-        // Pas de déplacement par "pixel de delta" molette, adapté à l'échelle.
-        // Chaque événement wheel est appliqué immédiatement via RAF.
-        // px2days : combien de jours déplace 1 pixel de delta molette ?
+        // Jours de déplacement par pixel de molette (un cran vaut environ 100 px) :
+        // 2 jours en Semaine, 1 semaine en Mois, 2 semaines en Semestre, 1 mois en 1 an, 3 mois en 3 ans.
         function getWheelPxToDays() {
-            switch (currentView) {
-                case 'week':  return 1/8;   // 8px = 1 jour  → très fin
-                case 'month': return 1/4;   // 4px = 1 jour
-                case 'sem6':  return 1/2;   // 2px = 1 jour
-                case 'year':  return 1;     // 1px = 1 jour
-                case 'three': return 3;     // 1px = 3 jours → rapide
-                default:      return 1/4;
-            }
+            return { week: 0.02, month: 0.07, sem6: 0.15, year: 0.3, three: 0.9 }[currentView] || 0.07;
         }
-
-
-
-
-
-
-
 
         // === MOLETTE DE SOURIS (uniquement sur l'en-tête des dates + barre) ===
         // Stratégie : accumulation de jours flottants dans wheelDayBuf.
         // Un requestAnimationFrame consomme le buffer et re-rend UNE FOIS par frame.
-        // → mouvement immédiat et visible dès le 1er event, sans saccades.
         let wheelDayBuf = 0;       // jours fractionnaires accumulés
         let wheelRafId  = null;    // RAF en attente
 
         function flushWheelBuf() {
             wheelRafId = null;
-            if (Math.abs(wheelDayBuf) < 0.01) { wheelDayBuf = 0; return; }
-            const days = Math.round(wheelDayBuf);
-            wheelDayBuf = 0;
+            const days = Math.trunc(wheelDayBuf);
+            wheelDayBuf -= days; // le reste compte pour le cran suivant
             if (days !== 0) {
-                viewStartDate = addDays(viewStartDate, days);
-                render();
+                viewStartDate = addDays(getViewStartDate(), days);
+                viewDayFraction = 0;
+                renderPeriod();
             }
         }
 
@@ -5297,11 +5352,6 @@
             if (e.deltaMode === 2) px *= 600;  // pages → px
 
             wheelDayBuf += px * getWheelPxToDays();
-
-            // Garantir au moins 1 jour de déplacement dès le 1er cran
-            if (Math.abs(wheelDayBuf) < 1 && Math.abs(wheelDayBuf) > 0) {
-                wheelDayBuf = Math.sign(wheelDayBuf) * 1;
-            }
 
             if (!wheelRafId) {
                 wheelRafId = requestAnimationFrame(flushWheelBuf);
@@ -5322,8 +5372,8 @@
             if (compactEl) {
                 compactEl.addEventListener('wheel', (e) => {
                     const rect = compactEl.getBoundingClientRect();
-                    // relY par rapport au début du contenu scrollable
-                    const relY = e.clientY - rect.top + compactEl.scrollTop;
+                    // En-tête collant : toujours en haut de la zone visible, même liste défilée
+                    const relY = e.clientY - rect.top;
                     if (relY > 52) return; // zone tâches → scroll vertical natif
                     handleWheelEvent(e);
                 }, { passive: false });
@@ -5406,12 +5456,16 @@
         // Restaurer l'état du header avant le premier rendu.
         loadTopControlsState();
 
+        // Ouvrir sur la période en cours
+        viewStartDate = alignToPeriod(new Date());
+
         // Initialiser le layout compact (mode par défaut)
         setLayoutMode('compact');
         document.querySelectorAll('.view-controls .btn').forEach(b => b.classList.toggle('active', b.dataset.view === currentView));
 
         // Initialiser la scrollbar horizontale et la molette après le premier render
         setTimeout(() => { initWheelScroll(); }, 50);
+        initPan();
 
         initGrist();
     </script>
