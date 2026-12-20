@@ -1349,6 +1349,10 @@
             box-sizing: border-box;
         }
         .compact-label:hover { background: var(--bg); }
+        /* Toute la ligne d'une opération est cliquable */
+        .compact-project-row { cursor: pointer; }
+        .compact-project-row:hover .compact-label,
+        .compact-project-row:hover .compact-grid { background: var(--primary-light); }
         .compact-label.selected { background: var(--primary-light); }
         .compact-label-nom {
             font-size: 0.78rem;
@@ -1824,7 +1828,7 @@
         // ═══════════════════════════════════════════════════════════════════════
         // VERSION
         // ═══════════════════════════════════════════════════════════════════════
-        const WIDGET_VERSION = 'V41';
+        const WIDGET_VERSION = 'V43';
         console.log('[GANTT] ══ Widget version', WIDGET_VERSION, '══');
 
         // ═══════════════════════════════════════════════════════════════════════
@@ -2017,7 +2021,11 @@
         // ═══════════════════════════════════════════════════════════════════════
         const escapeHtml = (t) => { if (!t) return ''; const d = document.createElement('div'); d.textContent = t; return d.innerHTML; };
         const gristToDate = (ts) => { if (ts == null || ts === '') return null; const n = Number(ts); return isNaN(n) ? null : new Date(n * 1000); };
-        const dateToGrist = (d) => d ? Math.floor(d.getTime() / 1000) : null;
+        // Une colonne Date de Grist stocke minuit UTC. Écrire minuit heure locale reculait la
+        // date d'un jour à chaque enregistrement (UTC+1 / UTC+2) : on arrondit au jour UTC.
+        const dateToGrist = (d) => d ? Math.round(d.getTime() / 86400000) * 86400 : null;
+        // Valeur d'un champ <input type="date"> (AAAA-MM-JJ) → minuit UTC
+        const dateInputToGrist = (s) => s ? Date.parse(s + 'T00:00:00Z') / 1000 : null;
         const formatDate = (d) => d ? new Intl.DateTimeFormat('fr-FR', { day: '2-digit', month: 'short', year: 'numeric' }).format(d) : '-';
         const formatDateShort = (d) => d ? new Intl.DateTimeFormat('fr-FR', { day: '2-digit', month: 'short' }).format(d) : '-';
         const formatDateBar   = (d) => d ? String(d.getDate()).padStart(2,'0') + '/' + String(d.getMonth()+1).padStart(2,'0') : '';
@@ -2751,7 +2759,14 @@
         }
 
         // ─── Changement de layout mode ─────────────────────────────────────────
+        // Filtres de la vue compacte, mis de côté pendant la visite de la vue Projet
+        let compactFilters = { projects: null, assignees: null };
+
         function setLayoutMode(mode, pid) {
+            if (layoutMode === 'compact' && mode !== 'compact') {
+                compactFilters = { projects: filters.projects, assignees: filters.assignees };
+            }
+            const previousMode = layoutMode;
             layoutMode = mode;
             document.querySelectorAll('.layout-btn').forEach(b =>
                 b.classList.toggle('active', b.dataset.layout === mode)
@@ -2771,10 +2786,10 @@
                 document.getElementById('timelineHeader').style.paddingLeft = '';
                 document.getElementById('timelineMonths').style.paddingLeft = '';
             }
-            // Reset filtres quand on revient en compact
-            if (isCompact) {
-                filters.projects = null;
-                filters.assignees = null;
+            // Retour en compact : on retrouve les filtres qu'on y avait laissés
+            if (isCompact && previousMode !== 'compact') {
+                filters.projects = compactFilters.projects;
+                filters.assignees = compactFilters.assignees;
             }
 
             // Tri tâches : visible en multi et single, masqué en compact
@@ -2793,15 +2808,8 @@
             if (mode === 'single' && pid !== undefined) {
                 // Depuis compact : filtre projet = ce projet uniquement
                 filters.projects = [String(pid)];
-                // Filtre responsables = les responsables qui ont des tâches dans ce projet
-                buildFilterData();
-                const projTasks = tasks.filter(t => String(t[COL.projet]) === String(pid));
-                const responsableIds = new Set();
-                projTasks.forEach(t => getAssigneesArray(t).forEach(id => responsableIds.add(Number(id))));
-                // N'inclure que les responsables qui existent dans filterData
-                filters.assignees = filterData.assignees
-                    .map(m => Number(m.id))
-                    .filter(id => responsableIds.has(id));
+                // Filtre responsables : celui de la vue compacte est conservé. Ne pas le déduire
+                // des tâches du projet : les tâches sans responsable seraient masquées.
             } else if (mode === 'single' && pid === undefined) {
                 // Bouton direct : tout afficher (pas de filtre)
                 filters.projects  = null;
@@ -3029,7 +3037,12 @@
             }
 
             // Helper barres
-            function makeBars(pts) {
+            function makeBars(pts, pid) {
+                // Clic sur une tâche : vue Projet, tâche sélectionnée. Les tâches sans
+                // opération n'ont pas de vue Projet : elles ouvrent le panneau de détail.
+                const clickAction = (t) => pid != null
+                    ? `event.stopPropagation();selectCompactProject(${pid}, ${t.id})`
+                    : `showDetailPanel(${t.id})`;
                 let bars = '';
                 pts.forEach(t => {
                     const tStart = getEffectiveStart(t);
@@ -3054,7 +3067,7 @@
                     const prog   = t[COL.progression] || 0;
                     if (isJalon(t)) {
                         // colour est déjà calculé correctement via getTaskCouleur(t) juste au-dessus
-                        bars += `<div title="${titre}" onclick="showDetailPanel(${t.id})"
+                        bars += `<div title="${titre}" data-id="${t.id}" onclick="${clickAction(t)}"
                             onmouseenter="showTooltip(event)" onmouseleave="hideTooltip()" onmousemove="moveTooltip(event)"
                             data-title="${titre}" data-start="${formatDateShort(tStart)}" data-end="${formatDateShort(tStart)}" data-duree="${t[COL.duree]||0}"
                             style="position:absolute;left:${left}px;top:50%;transform:translateY(-50%) rotate(45deg);
@@ -3064,7 +3077,7 @@
                         // Compact : nom+durée si ≥100px, nom seul si ≥30px, rien si < 30px
                         const cLabel = width < 30 ? '' :
                                        (dureeStrC && width >= 100) ? titre + ' - ' + dureeStrC : titre;
-                        bars += `<div class="compact-bar" onclick="showDetailPanel(${t.id})"
+                        bars += `<div class="compact-bar" data-id="${t.id}" onclick="${clickAction(t)}"
                             onmouseenter="showTooltip(event)" onmouseleave="hideTooltip()" onmousemove="moveTooltip(event)"
                             data-title="${titre}" data-start="${formatDateShort(tStart)}" data-end="${formatDateShort(getEffectiveEnd(t))}" data-duree="${t[COL.duree]||0}"
                             style="left:${left}px;width:${width}px;background:${colour};">
@@ -3125,14 +3138,15 @@
             sortedProjectsWithTasks.forEach(proj => {
                 const pts = tasksByProject[proj.id];
                 rowsHtml += `
-                <div style="display:flex;height:${ROW_H}px;border-bottom:1px solid var(--border);">
-                    <div class="compact-label" style="width:${LW}px;min-width:${LW}px;position:sticky;left:0;z-index:3;background:var(--card-bg);border-right:1px solid var(--border);"
-                         onclick="selectCompactProject(${proj.id})">
+                <div class="compact-project-row" data-project-id="${proj.id}" title="Ouvrir la vue Projet"
+                     onclick="selectCompactProject(${proj.id})"
+                     style="display:flex;height:${ROW_H}px;border-bottom:1px solid var(--border);">
+                    <div class="compact-label" style="width:${LW}px;min-width:${LW}px;position:sticky;left:0;z-index:3;border-right:1px solid var(--border);">
                         <div class="compact-label-nom">${escapeHtml(proj[COL_OPS.nom])}</div>
                     </div>
                     <div class="compact-grid" style="position:relative;width:${totalWidth}px;min-width:${totalWidth}px;height:${ROW_H}px;overflow:hidden;display:flex;">
                         ${makeCells()}
-                        ${makeBars(pts)}
+                        ${makeBars(pts, proj.id)}
                         ${todayLine}
                     </div>
                 </div>`;
@@ -3173,9 +3187,14 @@
             `;
         }
 
-        function selectCompactProject(pid) {
-            // Clic sur un projet en vue compact → ouvrir la vue projet (single)
+        // Clic n'importe où sur une ligne de la vue compacte → vue Projet.
+        // taskId (facultatif) : tâche cliquée, sélectionnée à l'arrivée sans ouvrir le panneau.
+        function selectCompactProject(pid, taskId) {
+            hideTooltip();
             setLayoutMode('single', pid);
+            if (taskId === undefined) return;
+            selectTask(taskId);
+            document.querySelector(`#taskList .task-row[data-id="${taskId}"]`)?.scrollIntoView({ block: 'nearest' });
         }
 
         function renderTimeline() {
@@ -3797,7 +3816,6 @@
             const task = tasks.find(t => t.id === detailPanelTaskId);
             if (!task) return;
 
-            const toGrist = (s) => s ? Math.floor(new Date(s + 'T00:00:00').getTime() / 1000) : null;
             const hasPreds = hasPredecesseurs(task);
 
             const dureeRaw = document.getElementById('dp-duree')?.value || '';
@@ -3827,7 +3845,7 @@
             if (!hasPreds) {
                 // Pas de prédécesseur : dateDebut saisie manuellement
                 const dDebut = document.getElementById('dp-dateDebut')?.value;
-                if (dDebut) updates[COL.dateDebut] = toGrist(dDebut);
+                if (dDebut) updates[COL.dateDebut] = dateInputToGrist(dDebut);
             }
             if (duree) updates[COL.duree] = duree;
 
@@ -3949,7 +3967,6 @@
             if (duree === null) { showToast('Durée obligatoire (ex: 3m, 45j, ou 0 pour un jalon)', 'error'); return; }
 
             const projetId = filters.projects?.length === 1 ? parseInt(filters.projects[0]) : null;
-            const toGrist  = (s) => s ? Math.floor(new Date(s + 'T00:00:00').getTime() / 1000) : null;
 
             const assigneeIds = [...document.querySelectorAll('#create-chef-list input:checked')].map(c => parseInt(c.value));
             const assigneesVal = assigneeIds.length ? ['L', ...assigneeIds] : null;
@@ -3959,7 +3976,7 @@
 
             const record = {
                 [COL.titre]:   titreId,
-                [COL.dateDebut]: toGrist(dDebut),
+                [COL.dateDebut]: dateInputToGrist(dDebut),
                 [COL.duree]:   duree, // 0 = jalon automatiquement
             };
             if (titreAdapte)  record[COL.titreAdapte] = titreAdapte;
