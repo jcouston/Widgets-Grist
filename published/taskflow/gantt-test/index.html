@@ -1489,7 +1489,7 @@
         <button class="banner-btn" onclick="openConfigPanel()">Reconfigurer</button>
     </div>
 
-    <div style="position:fixed;bottom:10px;left:10px;z-index:3000;background:#b45309;color:#fff;padding:4px 10px;border-radius:4px;font-size:0.7rem;font-weight:700;pointer-events:none;">VERSION DE TEST - V43</div>
+    <div style="position:fixed;bottom:10px;left:10px;z-index:3000;background:#b45309;color:#fff;padding:4px 10px;border-radius:4px;font-size:0.7rem;font-weight:700;pointer-events:none;">VERSION DE TEST - V44</div>
     <div class="header-toggle-strip" id="headerToggleStrip">
         <div class="header-toggle-title">
             <strong>Gantt</strong>
@@ -1829,7 +1829,7 @@
         // ═══════════════════════════════════════════════════════════════════════
         // VERSION
         // ═══════════════════════════════════════════════════════════════════════
-        const WIDGET_VERSION = 'V43-test';
+        const WIDGET_VERSION = 'V44-test';
         console.log('[GANTT] ══ Widget version', WIDGET_VERSION, '══');
 
         // ═══════════════════════════════════════════════════════════════════════
@@ -1982,8 +1982,6 @@
             return Math.max(count, cfg.minCells);
         }
 
-        const PRIORITY_LABELS = { 1: 'Critique', 2: 'Haute', 3: 'Moyenne', 4: 'Basse' };
-        const PRIORITY_COLORS = { 1: '#ef4444', 2: '#f59e0b', 3: '#3b82f6', 4: '#64748b' };
         const MONTHS = ['Janvier', 'Février', 'Mars', 'Avril', 'Mai', 'Juin', 'Juillet', 'Août', 'Septembre', 'Octobre', 'Novembre', 'Décembre'];
         const MONTHS_SHORT = ['Jan', 'Fév', 'Mar', 'Avr', 'Mai', 'Juin', 'Juil', 'Août', 'Sep', 'Oct', 'Nov', 'Déc'];
         const DAYS_SHORT = ['Dim', 'Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam'];
@@ -2073,11 +2071,6 @@
             return Math.max(0, Math.round((fin.getTime() - dateDebut.getTime()) / 86400000));
         }
 
-        // Rétrocompatibilité — sans date de référence (fallback jours fixes).
-        function parseDureeInput(str) {
-            if (!str) return null;
-            return parseDureeEnJours(str, null);
-        }
 
         // Formate des jours en texte lisible : "1a 6m", "3m 2s", "5j"
         function formatDureeTexte(jours) {
@@ -2096,22 +2089,6 @@
             return parts.slice(0, 3).join(' ');
         }
 
-        function formatDureeBar(jours) {
-            if (!jours || jours <= 0) return '';
-            const ans   = Math.floor(jours / 365);
-            const reste = jours % 365;
-            const mois  = Math.floor(reste / 30);
-            const r2    = reste % 30;
-            const sem   = Math.floor(r2 / 7);
-            const j     = r2 % 7;
-            const parts = [];
-            if (ans > 0)  parts.push(ans  + 'a');
-            if (mois > 0) parts.push(mois + 'm');
-            if (sem > 0)  parts.push(sem  + 's');
-            if (j > 0)    parts.push(j    + 'j');
-            // N'afficher que les 2 premières unités significatives
-            return parts.slice(0, 2).join(' ');
-        }
         // Formate des jours en texte, en tenant compte de la date de début
         // pour exprimer les mois calendaires exacts avec aller-retour stable.
         function formatDureeTexteFromDate(jours, dateDebut) {
@@ -2159,7 +2136,6 @@
             return [];
         }
 
-        function getInitials(n) { return n ? n.split(' ').map(x => x[0]).join('').toUpperCase().slice(0, 2) : '?'; }
 
         // Résolution du titre d'une tâche : la colonne titre est une Ref vers DPPI_Categorie_Phase.
         // Nom court (Nom) — pour les barres, tooltip, menu contextuel
@@ -2219,10 +2195,6 @@
             return String(val);
         }
 
-        // Résolution des noms des responsables (RefList → DPPI_User)
-        function getTaskAssigneesNoms(t) {
-            return getAssigneesArray(t).map(id => resolveResponsableNom(id, team)).filter(Boolean);
-        }
 
         function showToast(msg, type = 'info') {
             const c = document.getElementById('toastContainer');
@@ -2245,7 +2217,6 @@
         }
 
         function getStartOfMonth(d) { return new Date(d.getFullYear(), d.getMonth(), 1); }
-        function getStartOfQuarter(d) { return new Date(d.getFullYear(), Math.floor(d.getMonth() / 3) * 3, 1); }
         function getStartOfYear(d) { return new Date(d.getFullYear(), 0, 1); }
 
         function getWeekNumber(d) {
@@ -2499,19 +2470,6 @@
             });
         }
         // ═══════════════════════════════════════════════════════════════════════
-        function loadFilters() {
-            try {
-                // Les filtres et la vue sont relus avec la même clé scopée que la
-                // configuration, afin que chaque table source garde son état local.
-                const s = localStorage.getItem(getScopedStorageKey('taskflow_gantt_filters'));
-                try { const saved = JSON.parse(s); if (saved && typeof saved === 'object') {
-                    filters.projects = Array.isArray(saved.projects) ? saved.projects : null;
-                    filters.assignees = Array.isArray(saved.assignees) ? saved.assignees : null;
-                }} catch(e) {}
-                const v = localStorage.getItem(getScopedStorageKey('taskflow_gantt_view'));
-                if (v && VIEW_CONFIG[v]) currentView = v;
-            } catch (e) {}
-        }
 
         function closeAllFilterMenus() {
             document.querySelectorAll('.filter-menu.open').forEach(m => {
@@ -2593,11 +2551,6 @@
             }).join('') : '<div style="padding:8px 10px;font-size:0.75rem;color:var(--text-muted);">Aucun résultat</div>';
         }
 
-        function filterMenuSearch(menuId, q) {
-            const type = menuId === 'filterProject' ? 'projects' : 'assignees';
-            filterSearch[type] = q || '';
-            renderFilterList(type, filterSearch[type]);
-        }
 
         function updateFilterMenus() {
             buildFilterData();
@@ -4314,85 +4267,11 @@
                 }
             }
 
-            if (tablesCreated.includes(TABLE.tasks)) {
-                await seedData();
-            }
-
             if (created > 0) {
                 showToast(`Schema initialisé (${created} table(s) créée(s))`, 'success');
             }
         }
 
-        async function seedData() {
-            const log = (msg) => {};
-            const today = new Date();
-            const day = (d) => {
-                const dt = new Date(today.getFullYear(), today.getMonth(), today.getDate() + d);
-                return dt.getTime() / 1000;
-            };
-
-            // Helper : construit un enregistrement Task avec les noms de colonnes dynamiques
-            const mkTask = (d) => ({
-                [COL.titre]:        d.titre,
-                [COL.description]:  d.description || '',
-                [COL.dateDebut]:    d.dateDebut,
-                [COL.dateEcheance]: d.dateEcheance,
-                [COL.priorite]:     d.priorite,
-                [COL.statut]:       d.statut,
-                [COL.progression]:  d.progression,
-                [COL.type]:         d.type,
-                ...(d.projet      !== undefined ? { [COL.projet]:      d.projet      } : {}),
-                ...(d.assignees   !== undefined ? { [COL.assignees]:   d.assignees   } : {}),
-                ...(d.dependDe    !== undefined ? { [COL.dependDe]:    d.dependDe    } : {}),
-
-            });
-
-            try {
-                await grist.docApi.applyUserActions([
-                    ['AddRecord', TABLE.responsableProjet, null, { [COL_CHEF.nom]: 'Cynthia Chaudron',  [COL_CHEF.prenom]: 'Cynthia',  [COL_CHEF.nomFamille]: 'Chaudron',  [COL_CHEF.fonction]: "Chargée d'opération", [COL_CHEF.actif]: true }],
-                    ['AddRecord', TABLE.responsableProjet, null, { [COL_CHEF.nom]: 'Nathalie Gaillard', [COL_CHEF.prenom]: 'Nathalie', [COL_CHEF.nomFamille]: 'Gaillard',  [COL_CHEF.fonction]: "Chargée d'opération", [COL_CHEF.actif]: true }],
-                    ['AddRecord', TABLE.responsableProjet, null, { [COL_CHEF.nom]: 'Anne Blanchon',     [COL_CHEF.prenom]: 'Anne',     [COL_CHEF.nomFamille]: 'Blanchon',  [COL_CHEF.fonction]: "Chargée d'opération", [COL_CHEF.actif]: true }]
-                ]);
-                log(`✅ 3 responsables ajoutés à ${TABLE.responsableProjet}`);
-
-                await grist.docApi.applyUserActions([
-                    ['AddRecord', TABLE.phases, null, { [COL_PHASES.nom]: 'Faisabilité',      [COL_PHASES.couleur]: '#BC77FC', [COL_PHASES.numOrder]: 101 }],
-                    ['AddRecord', TABLE.phases, null, { [COL_PHASES.nom]: 'Pré-programme',    [COL_PHASES.couleur]: '#BC77FC', [COL_PHASES.numOrder]: 102 }],
-                    ['AddRecord', TABLE.phases, null, { [COL_PHASES.nom]: 'Programme',        [COL_PHASES.couleur]: '#7C9EFC', [COL_PHASES.numOrder]: 103 }],
-                    ['AddRecord', TABLE.phases, null, { [COL_PHASES.nom]: 'Consultation MOE', [COL_PHASES.couleur]: '#7CD4FC', [COL_PHASES.numOrder]: 203 }],
-                    ['AddRecord', TABLE.phases, null, { [COL_PHASES.nom]: 'Études',           [COL_PHASES.couleur]: '#7CFCB8', [COL_PHASES.numOrder]: 301 }],
-                    ['AddRecord', TABLE.phases, null, { [COL_PHASES.nom]: 'Travaux',          [COL_PHASES.couleur]: '#FCB87C', [COL_PHASES.numOrder]: 401 }],
-                    ['AddRecord', TABLE.phases, null, { [COL_PHASES.nom]: 'Livraison',        [COL_PHASES.couleur]: '#FC7C7C', [COL_PHASES.numOrder]: 501 }]
-                ]);
-                log(`✅ 7 phases ajoutées à ${TABLE.phases}`);
-
-                await grist.docApi.applyUserActions([
-                    ['AddRecord', TABLE.operations, null, { [COL_OPS.nom]: 'IUT1 Halles GCCD & GMP',    [COL_OPS.numOpe]: '2024_001', [COL_OPS.statut]: 'En cours' }],
-                    ['AddRecord', TABLE.operations, null, { [COL_OPS.nom]: 'Bibliothèque Briffaut',      [COL_OPS.numOpe]: '2023_011', [COL_OPS.statut]: 'En cours' }],
-                    ['AddRecord', TABLE.operations, null, { [COL_OPS.nom]: 'Marguerite Soubeyran - ACC', [COL_OPS.numOpe]: '2024_005', [COL_OPS.statut]: 'Transférée' }]
-                ]);
-                log(`✅ 3 opérations ajoutées à ${TABLE.operations}`);
-
-                await grist.docApi.applyUserActions([
-                    ['AddRecord', TABLE.tasks, null, mkTask({ titre: 'Cahier des charges',          description: 'Rédiger le CDC complet',                dateDebut: day(-15), dateEcheance: day(-8),  priorite: '1', statut: 'done',       progression: 100, projet: 1, type: 'tache',  assignees: ['L', 1],       estimationH: 16 })],
-                    ['AddRecord', TABLE.tasks, null, mkTask({ titre: 'Maquettes UI/UX',             description: 'Wireframes et prototypes Figma',         dateDebut: day(-10), dateEcheance: day(-2),  priorite: '2', statut: 'done',       progression: 100, projet: 1, type: 'tache',  assignees: ['L', 3],       estimationH: 24 })],
-                    ['AddRecord', TABLE.tasks, null, mkTask({ titre: 'Développement frontend',      description: 'Intégration HTML/CSS/JS du portail',     dateDebut: day(-3),  dateEcheance: day(12),  priorite: '1', statut: 'inprogress', progression: 35,  projet: 1, type: 'tache',  assignees: ['L', 2, 3],    dependDe: ['L', 2],     estimationH: 40 })],
-                    ['AddRecord', TABLE.tasks, null, mkTask({ titre: 'Validation design',           description: 'Point de validation des maquettes',      dateDebut: day(-2),  dateEcheance: day(-2),  priorite: '2', statut: 'done',       progression: 100, projet: 1, type: 'jalon' })],
-                    ['AddRecord', TABLE.tasks, null, mkTask({ titre: 'API backend',                 description: 'Développement des endpoints REST',       dateDebut: day(-5),  dateEcheance: day(10),  priorite: '1', statut: 'inprogress', progression: 55,  projet: 1, type: 'tache',  assignees: ['L', 2],       estimationH: 32, tempsPasse: 18 })],
-                    ['AddRecord', TABLE.tasks, null, mkTask({ titre: 'Étude terrain',              description: 'Analyse des besoins agents terrain',     dateDebut: day(-5),  dateEcheance: day(0),   priorite: '2', statut: 'review',     progression: 90,  projet: 2, type: 'tache',  assignees: ['L', 1, 4],    estimationH: 12 })],
-                    ['AddRecord', TABLE.tasks, null, mkTask({ titre: 'Proto mobile v1',            description: 'Premier prototype React Native',         dateDebut: day(1),   dateEcheance: day(20),  priorite: '2', statut: 'todo',       progression: 0,   projet: 2, type: 'tache',  assignees: ['L', 2],       dependDe: ['L', 6],     estimationH: 48 })],
-                    ['AddRecord', TABLE.tasks, null, mkTask({ titre: 'Réunion lancement mobile',  description: 'Kick-off parties prenantes',             dateDebut: day(2),   dateEcheance: day(2),   priorite: '3', statut: 'todo',       progression: 0,   projet: 2, type: 'reunion', assignees: ['L', 1, 2, 3, 4] })],
-                    ['AddRecord', TABLE.tasks, null, mkTask({ titre: 'Collecte des sources',       description: 'Identifier et connecter les données',    dateDebut: day(0),   dateEcheance: day(7),   priorite: '2', statut: 'inprogress', progression: 20,  projet: 3, type: 'tache',  assignees: ['L', 4],       estimationH: 16 })],
-                    ['AddRecord', TABLE.tasks, null, mkTask({ titre: 'Modèle de scoring IA',      description: 'Entraîner le modèle Albert API',         dateDebut: day(5),   dateEcheance: day(18),  priorite: '1', statut: 'todo',       progression: 0,   projet: 3, type: 'tache',  assignees: ['L', 4],       dependDe: ['L', 9],     estimationH: 30 })],
-                    ['AddRecord', TABLE.tasks, null, mkTask({ titre: 'Widget dashboard Grist',     description: 'Interface de visualisation indicateurs', dateDebut: day(10),  dateEcheance: day(25),  priorite: '3', statut: 'todo',       progression: 0,   projet: 3, type: 'tache',  assignees: ['L', 2, 3],    estimationH: 24 })],
-                    ['AddRecord', TABLE.tasks, null, mkTask({ titre: 'Livraison MVP Dashboard',    description: 'Version minimale fonctionnelle',         dateDebut: day(28),  dateEcheance: day(28),  priorite: '1', statut: 'todo',       progression: 0,   projet: 3, type: 'jalon',  dependDe: ['L', 10, 11] })]
-                ]);
-                log(`✅ 12 tâches ajoutées à ${TABLE.tasks}`);
-
-            } catch (e) {
-                log(`⚠️ Erreur seed: ${e.message || e}`);
-            }
-        }
 
         // Charge les tables secondaires (phases, responsables, opérations) via fetchTable.
         // Appelé une fois au démarrage, et à chaque changement d'options.
@@ -4573,27 +4452,7 @@
             return isFlatConfigOptions(options) ? options : null;
         }
 
-        // Prépare le conteneur d'options avant sauvegarde dans Grist.
-        // Les profils existants sont conservés, puis seul le profil courant est remplacé.
-        function normalizeOptionsContainer(options) {
-            if (isProfiledOptions(options)) {
-                return {
-                    ...options,
-                    _ganttConfigVersion: options._ganttConfigVersion || PROFILED_OPTIONS_VERSION,
-                    profiles: { ...options.profiles }
-                };
-            }
-            return {
-                _ganttConfigVersion: PROFILED_OPTIONS_VERSION,
-                profiles: {}
-            };
-        }
 
-        // Lit les options actuellement persistées par Grist sans interrompre le widget
-        // si l'appel échoue ou retourne null.
-        async function getCurrentGristOptions() {
-            try { return await grist.getOptions(); } catch(e) { return null; }
-        }
 
         // Sauvegarde une copie locale de secours du profil courant.
         // La clé est scopée par table source, contrairement à l'ancien cache global.
@@ -5029,16 +4888,16 @@
 
             // Projets (opérations)
             projects = [
-                { id: 1, [COL_OPS.nom]: 'IUT1 Halles GCCD & GMP',    [COL_OPS.numOpe]: '2024_001', [COL_OPS.statut]: 'En cours', [COL_OPS.affichageGantt]: true },
-                { id: 2, [COL_OPS.nom]: 'Bibliothèque Briffaut',      [COL_OPS.numOpe]: '2023_011', [COL_OPS.statut]: 'En cours', [COL_OPS.affichageGantt]: true },
-                { id: 3, [COL_OPS.nom]: 'Marguerite Soubeyran - ACC', [COL_OPS.numOpe]: '2024_005', [COL_OPS.statut]: 'Transférée', [COL_OPS.affichageGantt]: true },
+                { id: 1, [COL_OPS.nom]: 'Projet A', [COL_OPS.numOpe]: '2024_001', [COL_OPS.statut]: 'En cours', [COL_OPS.affichageGantt]: true },
+                { id: 2, [COL_OPS.nom]: 'Projet B', [COL_OPS.numOpe]: '2023_011', [COL_OPS.statut]: 'En cours', [COL_OPS.affichageGantt]: true },
+                { id: 3, [COL_OPS.nom]: 'Projet C', [COL_OPS.numOpe]: '2024_005', [COL_OPS.statut]: 'Transférée', [COL_OPS.affichageGantt]: true },
             ];
 
             // Responsables
             team = [
-                { id: 1, [COL_CHEF.nom]: 'Cynthia Chaudron',  [COL_CHEF.fonction]: "Chargée d'opération" },
-                { id: 2, [COL_CHEF.nom]: 'Nathalie Gaillard', [COL_CHEF.fonction]: "Chargée d'opération" },
-                { id: 3, [COL_CHEF.nom]: 'Anne Blanchon',     [COL_CHEF.fonction]: "Chargée d'opération" },
+                { id: 1, [COL_CHEF.nom]: 'Responsable 1', [COL_CHEF.fonction]: 'Chef de projet' },
+                { id: 2, [COL_CHEF.nom]: 'Responsable 2', [COL_CHEF.fonction]: 'Chef de projet' },
+                { id: 3, [COL_CHEF.nom]: 'Responsable 3', [COL_CHEF.fonction]: 'Chef de projet' },
             ];
 
             // Helper : construit un enregistrement task avec les noms de colonnes dynamiques
@@ -5048,24 +4907,24 @@
                 rec[COL.titre]        = d.titreId;   // ID Ref vers phases
                 rec[COL.projet]       = d.projetId;  // ID Ref vers projects
                 rec[COL.dateDebut]    = d.dateDebut;
-                rec[COL.dateEcheance] = d.dateEcheance;
-                rec[COL.type]         = d.type || 'tache';
+                rec[COL.dateFinCalc]  = d.dateEcheance;
+                rec[COL.duree]        = Math.round((d.dateEcheance - d.dateDebut) / 86400);
                 if (d.assignees) rec[COL.assignees] = d.assignees;
                 if (d.dependDe)  rec[COL.dependDe]  = d.dependDe;
                 return rec;
             };
 
             tasks = [
-                mk({ id: 1,  titreId: 1, projetId: 1, priorite: 3, statut: 'done',       progression: 100, dateDebut: day(-90), dateEcheance: day(-60), assignees: ['L', 1, 2] }),
-                mk({ id: 2,  titreId: 2, projetId: 1, priorite: 3, statut: 'done',       progression: 100, dateDebut: day(-60), dateEcheance: day(-30), assignees: ['L', 1], dependDe: ['L', 1] }),
-                mk({ id: 3,  titreId: 3, projetId: 1, priorite: 2, statut: 'done',       progression: 100, dateDebut: day(-30), dateEcheance: day(0),   assignees: ['L', 1, 2], dependDe: ['L', 2] }),
-                mk({ id: 4,  titreId: 4, projetId: 1, priorite: 2, statut: 'inprogress', progression: 60,  dateDebut: day(0),   dateEcheance: day(30),  assignees: ['L', 1], dependDe: ['L', 3] }),
-                mk({ id: 5,  titreId: 5, projetId: 1, priorite: 2, statut: 'todo',       progression: 0,   dateDebut: day(25),  dateEcheance: day(60),  assignees: ['L', 2], dependDe: ['L', 4] }),
-                mk({ id: 6,  titreId: 3, projetId: 2, priorite: 3, statut: 'inprogress', progression: 40,  dateDebut: day(-20), dateEcheance: day(10),  assignees: ['L', 2, 3] }),
-                mk({ id: 7,  titreId: 4, projetId: 2, priorite: 2, statut: 'todo',       progression: 0,   dateDebut: day(10),  dateEcheance: day(40),  assignees: ['L', 3], dependDe: ['L', 6] }),
-                mk({ id: 8,  titreId: 5, projetId: 2, priorite: 1, statut: 'todo',       progression: 0,   dateDebut: day(35),  dateEcheance: day(70),  assignees: ['L', 2], dependDe: ['L', 7] }),
-                mk({ id: 9,  titreId: 6, projetId: 2, priorite: 1, statut: 'todo',       progression: 0,   dateDebut: day(65),  dateEcheance: day(110), assignees: ['L', 2, 3], dependDe: ['L', 8] }),
-                mk({ id: 10, titreId: 7, projetId: 2, priorite: 1, statut: 'todo',       progression: 0,   dateDebut: day(105), dateEcheance: day(105), assignees: ['L', 3], type: 'jalon', dependDe: ['L', 9] }),
+                mk({ id: 1,  titreId: 1, projetId: 1, dateDebut: day(-90), dateEcheance: day(-60), assignees: ['L', 1, 2] }),
+                mk({ id: 2,  titreId: 2, projetId: 1, dateDebut: day(-60), dateEcheance: day(-30), assignees: ['L', 1], dependDe: ['L', 1] }),
+                mk({ id: 3,  titreId: 3, projetId: 1, dateDebut: day(-30), dateEcheance: day(0),   assignees: ['L', 1, 2], dependDe: ['L', 2] }),
+                mk({ id: 4,  titreId: 4, projetId: 1, dateDebut: day(0),   dateEcheance: day(30),  assignees: ['L', 1], dependDe: ['L', 3] }),
+                mk({ id: 5,  titreId: 5, projetId: 1, dateDebut: day(25),  dateEcheance: day(60),  assignees: ['L', 2], dependDe: ['L', 4] }),
+                mk({ id: 6,  titreId: 3, projetId: 2, dateDebut: day(-20), dateEcheance: day(10),  assignees: ['L', 2, 3] }),
+                mk({ id: 7,  titreId: 4, projetId: 2, dateDebut: day(10),  dateEcheance: day(40),  assignees: ['L', 3], dependDe: ['L', 6] }),
+                mk({ id: 8,  titreId: 5, projetId: 2, dateDebut: day(35),  dateEcheance: day(70),  assignees: ['L', 2], dependDe: ['L', 7] }),
+                mk({ id: 9,  titreId: 6, projetId: 2, dateDebut: day(65),  dateEcheance: day(110), assignees: ['L', 2, 3], dependDe: ['L', 8] }),
+                mk({ id: 10, titreId: 7, projetId: 2, dateDebut: day(105), dateEcheance: day(105), assignees: ['L', 3], dependDe: ['L', 9] }),
             ];
 
             sortTasks();
