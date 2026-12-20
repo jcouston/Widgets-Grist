@@ -1828,7 +1828,7 @@
         // ═══════════════════════════════════════════════════════════════════════
         // VERSION
         // ═══════════════════════════════════════════════════════════════════════
-        const WIDGET_VERSION = 'V44';
+        const WIDGET_VERSION = 'V45';
         console.log('[GANTT] ══ Widget version', WIDGET_VERSION, '══');
 
         // ═══════════════════════════════════════════════════════════════════════
@@ -1911,7 +1911,7 @@
             if (!p) return String(id || '');
             const num = p[COL_PHASES.numOrder];
             const nom = p[COL_PHASES.nom] || '';
-            return num ? `${num} - ${nom}` : nom;
+            return num ? `${num} - ${nom}` : String(nom);
         };
 
         // Retourne true si la tâche a au moins un prédécesseur (dependDe non vide)
@@ -2461,8 +2461,8 @@
                     va = a[COL_OPS.dateReception] || 0;
                     vb = b[COL_OPS.dateReception] || 0;
                 } else {
-                    va = (a[COL_OPS.nom] || '').toLowerCase();
-                    vb = (b[COL_OPS.nom] || '').toLowerCase();
+                    va = String(a[COL_OPS.nom] || '').toLowerCase();
+                    vb = String(b[COL_OPS.nom] || '').toLowerCase();
                 }
                 const cmp = va < vb ? -1 : va > vb ? 1 : 0;
                 return projSortDir === 'desc' ? -cmp : cmp;
@@ -2516,11 +2516,11 @@
                 .filter(isProjectIdGanttVisible);
             filterData.projects = projRaw.map(raw => ({
                 id: String(raw),
-                nom: getTaskProjetNom({ [COL.projet]: raw })
+                nom: String(getTaskProjetNom({ [COL.projet]: raw }) ?? '')
             })).sort((a, b) => a.nom.localeCompare(b.nom));
             filterData.assignees = team.map(m => ({
                 id: m.id,
-                nom: m[COL_CHEF.nom],
+                nom: String(m[COL_CHEF.nom] ?? ''),
                 actif: m[COL_CHEF.actif] !== false
             })).sort((a, b) => {
                 if (a.actif !== b.actif) return a.actif ? -1 : 1;
@@ -4165,11 +4165,13 @@
         async function ensureSchema(options) {
             const savedOptions = options || {};
 
-            const configuredTableChef  = savedOptions.tableChefProjet || GRIST_CONFIG.tables.responsableProjet;
-            const configuredTableOps   = savedOptions.tableOperations  || GRIST_CONFIG.tables.operations;
-            const configuredTablePhases= savedOptions.tablePhases      || GRIST_CONFIG.tables.phases;
+            // Les colonnes de référence priment sur les noms enregistrés en texte
+            const refTables = await tablesFromReferences();
+            const configuredTableChef  = refTables.responsableProjet || savedOptions.tableChefProjet || GRIST_CONFIG.tables.responsableProjet;
+            const configuredTableOps   = refTables.operations || savedOptions.tableOperations  || GRIST_CONFIG.tables.operations;
+            const configuredTablePhases= refTables.phases || savedOptions.tablePhases      || GRIST_CONFIG.tables.phases;
 
-            const hasCustomConfig = !!(savedOptions._configured ||
+            const hasCustomConfig = !!(Object.keys(refTables).length || savedOptions._configured ||
                 savedOptions.tableChefProjet || savedOptions.tableOperations || savedOptions.tablePhases ||
                 savedOptions.colChefNom || savedOptions.colOpsNom || savedOptions.colPhasesNom);
 
@@ -4351,13 +4353,26 @@
                 }, 400);
             }
 
-            // Si des colonnes configurées sont introuvables → bandeau d'avertissement
-            if (allMissing.length > 0 && gristReady) {
-                const msg = allMissing.map(function(m) { return '"' + m.configured + '" (' + m.table + ')'; }).join(', ');
+            // Colonnes de nom qui ne contiennent pas de texte (ex. une case à cocher)
+            const notText = [
+                { rows: team,     col: COL_CHEF.nom,   table: TABLE.responsableProjet, label: 'le nom des responsables' },
+                { rows: projects, col: COL_OPS.nom,    table: TABLE.operations,        label: 'le nom des projets' },
+                { rows: phases,   col: COL_PHASES.nom, table: TABLE.phases,            label: 'le nom des catégories' }
+            ].filter(c => {
+                const values = c.rows.map(x => x[c.col]).filter(v => v !== null && v !== undefined && v !== '');
+                return values.length > 0 && values.every(v => typeof v === 'boolean');
+            });
+
+            // Si des colonnes configurées sont introuvables ou inadaptées → bandeau d'avertissement
+            if (allMissing.length > 0 || notText.length > 0) {
+                const parts = [];
+                if (allMissing.length) parts.push('Colonne(s) introuvable(s) : ' +
+                    allMissing.map(function(m) { return '"' + m.configured + '" (' + m.table + ')'; }).join(', '));
+                notText.forEach(c => parts.push('"' + c.col + '" (' + c.table + ') ne convient pas pour ' + c.label));
                 const banner = document.getElementById('missingColsBanner');
                 const bannerMsg = document.getElementById('missingColsBannerMsg');
                 if (banner && bannerMsg) {
-                    bannerMsg.textContent = `⚠ Colonne(s) introuvable(s) : ${msg} — reconfiguration nécessaire.`;
+                    bannerMsg.textContent = `⚠ ${parts.join(' ; ')} — reconfiguration nécessaire.`;
                     banner.classList.add('visible');
                 }
             } else {
@@ -4377,6 +4392,7 @@
         }
 
         async function loadAllData() {
+            await resolveLinkedTables();
             try {
                 const taskData = await grist.docApi.fetchTable(TABLE.tasks);
                 tasks = convert(taskData);
@@ -4421,11 +4437,55 @@
 
         // Récupère une seule fois l'ID réel de la table source sélectionnée dans Grist.
         // Cet ID sert ensuite à choisir le bon profil de configuration.
-        async function ensureMainTableId() {
-            if (_mainTableId) return _mainTableId;
-            try { _mainTableId = await grist.selectedTable.getTableId(); } catch(e) {}
+        async function ensureMainTableId(refresh) {
+            if (_mainTableId && !refresh) return _mainTableId;
+            // En cas d'échec, l'ancien nom est conservé
+            try { _mainTableId = (await grist.selectedTable.getTableId()) || _mainTableId; } catch(e) {}
             if (_mainTableId) TABLE.tasks = _mainTableId;
             return _mainTableId;
+        }
+
+        // ── Tables liées : déduites des colonnes de référence ──────────────────
+        // Les colonnes opération, responsables et catégorie de la table principale
+        // indiquent elles-mêmes la table visée (« Ref:X », « RefList:X »). Grist met ce
+        // type à jour quand une table est renommée : ce nom est donc toujours juste, alors
+        // que la table de configuration garde l'ancien nom en texte.
+        // Retourne les tables trouvées ; objet vide si l'information n'est pas lisible.
+        async function tablesFromReferences() {
+            try {
+                const gristTables  = convert(await grist.docApi.fetchTable('_grist_Tables'));
+                const gristColumns = convert(await grist.docApi.fetchTable('_grist_Tables_column'));
+                const main = gristTables.find(t => t.tableId === TABLE.tasks);
+                if (!main) return {};
+                const target = (colId) => {
+                    const col = gristColumns.find(c => c.parentId === main.id && c.colId === colId);
+                    const m = /^Ref(?:List)?:(.+)$/.exec(col?.type || '');
+                    return m ? m[1] : null;
+                };
+                const found = {
+                    operations:        target(COL.projet),
+                    responsableProjet: target(COL.assignees),
+                    phases:            target(COL.titre)
+                };
+                Object.keys(found).forEach(k => { if (!found[k]) delete found[k]; });
+                return found;
+            } catch (e) {
+                console.warn('[GANTT] Colonnes de référence illisibles, configuration utilisée :', e);
+                return {};
+            }
+        }
+
+        // Met TABLE à jour depuis les colonnes de référence : au premier chargement, puis
+        // seulement si une table connue a disparu (renommée pendant que le widget est ouvert).
+        let _refTablesLoaded = false;
+        async function resolveLinkedTables() {
+            await ensureMainTableId(true);
+            let known = null;
+            try { known = await grist.docApi.listTables(); } catch(e) {}
+            const missing = known && Object.values(TABLE).some(name => !known.includes(name));
+            if (_refTablesLoaded && !missing) return;
+            Object.assign(TABLE, await tablesFromReferences());
+            _refTablesLoaded = true;
         }
 
         // Détecte l'ancien format de configuration, où les options étaient stockées
@@ -4629,6 +4689,22 @@
             };
         }
 
+        // Retourne l'indice de la ligne de configuration de la table source, ou -1.
+        // Si la table source a été renommée, aucune ligne ne porte son nouveau nom : on
+        // reprend alors la ligne dont la table n'existe plus, s'il n'y en a qu'une.
+        async function findConfigRowIndex(data, sourceTable) {
+            const sources = (data[configColumn(data, 'sourceTable')] || []).map(String);
+            const activeValues = data[configColumn(data, 'active')];
+            const isActive = (i) => !activeValues || activeValues[i] === undefined || gristBool(activeValues[i]);
+            const exact = sources.findIndex((src, i) => src === String(sourceTable) && isActive(i));
+            if (exact >= 0) return exact;
+            if (sources.includes(String(sourceTable))) return -1; // ligne désactivée volontairement
+            let known = [];
+            try { known = await grist.docApi.listTables(); } catch(e) { return -1; }
+            const orphans = sources.map((_, i) => i).filter(i => sources[i] && isActive(i) && !known.includes(sources[i]));
+            return orphans.length === 1 ? orphans[0] : -1;
+        }
+
         // Lit Tb_Config_Gantt_Widget et retourne la configuration correspondant à la
         // table source du widget courant. Une ligne inactive est ignorée.
         async function loadGanttConfigTableOptions() {
@@ -4638,17 +4714,8 @@
 
             try {
                 const { data } = await fetchFirstAvailableTable(GANTT_CONFIG_TABLE_ALIASES);
-                const sources = data[configColumn(data, 'sourceTable')] || [];
-                const ids = data.id || [];
-
-                for (let i = 0; i < sources.length; i++) {
-                    if (String(sources[i]) !== String(sourceTable)) continue;
-                    const activeValues = data[configColumn(data, 'active')];
-                    if (activeValues && activeValues[i] !== undefined && !gristBool(activeValues[i])) continue;
-                    const row = configRowFromTable(data, i);
-                    row.id = ids[i];
-                    return optionsFromConfigRow(row);
-                }
+                const i = await findConfigRowIndex(data, sourceTable);
+                if (i >= 0) return optionsFromConfigRow(configRowFromTable(data, i));
             } catch (e) {
                 console.warn('[GANTT] Config table indisponible:', e);
             }
@@ -4667,14 +4734,10 @@
             const values = configValuesFromOptions(options, data);
             const sources = data[configColumn(data, 'sourceTable')] || [];
             const ids = data.id || [];
-            let existingId = null;
-
-            for (let i = 0; i < sources.length; i++) {
-                if (String(sources[i]) === String(sourceTable)) {
-                    existingId = ids[i];
-                    break;
-                }
-            }
+            // Ligne de cette table (même désactivée), sinon celle d'avant le renommage
+            let index = sources.findIndex(src => String(src) === String(sourceTable));
+            if (index < 0) index = await findConfigRowIndex(data, sourceTable);
+            const existingId = index >= 0 ? ids[index] : null;
 
             const action = existingId
                 ? ['UpdateRecord', tableName, existingId, values]
@@ -4731,6 +4794,8 @@
                 // Stratégie : onRecords attend onOptions sans timeout — onOptions arrive TOUJOURS.
                 let resolveOptionsReady;
                 const optionsReady = new Promise(res => { resolveOptionsReady = res; });
+                let resolveMappingsReady;
+                const mappingsReady = new Promise(res => { resolveMappingsReady = res; });
 
                 // ── IMPORTANT : enregistrer onRecords IMMÉDIATEMENT après grist.ready() ──
                 let _onRecordsDebounceTimer = null;
@@ -4743,6 +4808,7 @@
                         await ensureMainTableId();
                     }
                     applyMappings(mappings);
+                    resolveMappingsReady();
                     clearTimeout(_onRecordsDebounceTimer);
                     _onRecordsDebounceTimer = setTimeout(async () => {
                         await optionsReady;  // attend que onOptions ait appliqué les vraies options
@@ -4821,7 +4887,9 @@
                         }
                         // Débloquer onRecords dans tous les cas
                         resolveOptionsReady();
-                        // Vérifier / créer le schéma si nécessaire
+                        // Vérifier / créer le schéma si nécessaire, une fois connues les colonnes
+                        // de la table principale (envoyées par onRecords ; 3 s au plus)
+                        await Promise.race([mappingsReady, new Promise(res => setTimeout(res, 3000))]);
                         await ensureSchema(scopedOpts);
 
                         // Ne pas ouvrir le panel de config automatiquement :
@@ -5021,7 +5089,7 @@
 
             document.querySelectorAll('[data-group="' + group + '"]').forEach(function(sel) {
                 const field = CONFIG_FIELDS.find(f => f.id === sel.id);
-                const curVal = current ? (current[field?.optionKey] || field?.default()) : sel.value;
+                const curVal = (current ? current[field?.optionKey] : sel.value) || field?.default();
                 // Si la colonne configurée n'existe plus dans la table, ajouter une option
                 // marquée pour alerter l'utilisateur
                 const colExists = cols.includes(curVal);
