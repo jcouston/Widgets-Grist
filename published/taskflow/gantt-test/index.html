@@ -1496,7 +1496,7 @@
         <button class="banner-btn" onclick="openConfigPanel()">Reconfigurer</button>
     </div>
 
-    <div style="position:fixed;bottom:10px;left:10px;z-index:3000;background:#b45309;color:#fff;padding:4px 10px;border-radius:4px;font-size:0.7rem;font-weight:700;pointer-events:none;">VERSION DE TEST - V47</div>
+    <div style="position:fixed;bottom:10px;left:10px;z-index:3000;background:#b45309;color:#fff;padding:4px 10px;border-radius:4px;font-size:0.7rem;font-weight:700;pointer-events:none;">VERSION DE TEST - V48</div>
     <div class="header-toggle-strip" id="headerToggleStrip">
         <div class="header-toggle-title">
             <strong>Gantt</strong>
@@ -1836,7 +1836,7 @@
         // ═══════════════════════════════════════════════════════════════════════
         // VERSION
         // ═══════════════════════════════════════════════════════════════════════
-        const WIDGET_VERSION = 'V47-test';
+        const WIDGET_VERSION = 'V48-test';
         console.log('[GANTT] ══ Widget version', WIDGET_VERSION, '══');
 
         // ═══════════════════════════════════════════════════════════════════════
@@ -1930,12 +1930,17 @@
             return true;
         }
 
-        // Date de début effective : Date_Debut_Calculee si prédécesseurs, sinon dateDebut
+        // Date de début effective : la date calculée par Grist (prédécesseurs, retard au
+        // démarrage…) si elle existe, sinon la date saisie
         function getEffectiveStart(t) {
-            if (hasPredecesseurs(t) && t[COL.dateDebutCalc]) {
-                return gristToDate(t[COL.dateDebutCalc]);
-            }
-            return gristToDate(t[COL.dateDebut]);
+            return gristToDate(t[COL.dateDebutCalc] || t[COL.dateDebut]);
+        }
+
+        // Sans prédécesseur : nombre de jours entre la date saisie et le début calculé
+        // (retard au démarrage). 0 si la tâche a des prédécesseurs ou pas de date calculée.
+        function getStartLagDays(t) {
+            if (hasPredecesseurs(t) || !t[COL.dateDebutCalc] || !t[COL.dateDebut]) return 0;
+            return Math.floor(t[COL.dateDebutCalc] / 86400) - Math.floor(t[COL.dateDebut] / 86400);
         }
 
         // Date de fin effective : Date_Fin_Calculee si disponible, sinon dateEcheance
@@ -3750,7 +3755,7 @@
                 ? getEffectiveStart(task)
                 : (() => {
                     const v = document.getElementById('dp-dateDebut')?.value;
-                    return v ? new Date(v + 'T00:00:00') : getEffectiveStart(task);
+                    return v ? addDays(new Date(v + 'T00:00:00'), getStartLagDays(task)) : getEffectiveStart(task);
                   })();
             const duree = parseDureeEnJours(dureeRaw, _refStart);
 
@@ -4067,14 +4072,16 @@
 
             // Colonnes à mettre à jour
             const dragUpdates = { [COL.duree]: newDuree };
-            if (!hasPreds) dragUpdates[COL.dateDebut] = dateToGrist(newStart);
+            // La date saisie se décale d'autant de jours que la barre : le retard au démarrage,
+            // ajouté par Grist, ne doit pas y être compté une seconde fois.
+            if (!hasPreds && dragState.type !== 'resize-right') {
+                dragUpdates[COL.dateDebut] = (Math.floor(task[COL.dateDebut] / 86400) + daysDelta) * 86400;
+            }
 
             // Mise à jour optimiste en mémoire (dates calculées incluses)
             Object.assign(task, dragUpdates);
             // Mise à jour optimiste des dates calculées pour éviter le flash
-            if (!hasPreds && dragUpdates[COL.dateDebut]) {
-                task[COL.dateDebutCalc] = dragUpdates[COL.dateDebut];
-            }
+            if (dragUpdates[COL.dateDebut]) task[COL.dateDebutCalc] = dateToGrist(newStart);
             task[COL.dateFinCalc] = dateToGrist(newEnd);
 
             dragState.active = false;
