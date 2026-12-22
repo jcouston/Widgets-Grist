@@ -605,11 +605,18 @@
             border-radius:3px; background:var(--card, #fff); cursor:pointer; color:inherit; }
         .level-btns button:hover { border-color:var(--primary); color:var(--primary); }
         .summary-note { font-size:0.72rem; background:var(--primary-light); border-radius:5px; padding:6px 8px; margin-bottom:8px; }
-        .gantt-bar.summary-bar { font-weight:700; border-radius:2px; box-shadow: inset 0 -5px 0 rgba(0,0,0,0.28); }
-        .gantt-bar.summary-bar::before, .gantt-bar.summary-bar::after { content:''; position:absolute; bottom:-6px;
-            border-left:5px solid transparent; border-right:5px solid transparent; border-top:6px solid rgba(0,0,0,0.5); }
-        .gantt-bar.summary-bar::before { left:-1px; }
-        .gantt-bar.summary-bar::after { right:-1px; }
+        /* Tâche récapitulative : trait fin centré sur la ligne, pointes aux extrémités, texte à l'extérieur */
+        .gantt-bar.summary-bar { height:6px; padding:0; border-radius:1px; box-shadow:none; overflow:visible;
+            filter:brightness(0.8); color:var(--text, #1f2937); font-weight:700; }
+        .gantt-bar.summary-bar::before, .gantt-bar.summary-bar::after { content:''; position:absolute; top:5px;
+            border-left:5px solid transparent; border-right:5px solid transparent; border-top:7px solid var(--c, #555); }
+        .gantt-bar.summary-bar::before { left:-5px; }
+        .gantt-bar.summary-bar::after { right:-5px; }
+        .summary-bar .sum-date-start { position:absolute; right:100%; margin-right:8px; top:-5px; font-size:0.6rem;
+            font-weight:500; color:var(--text-muted); white-space:nowrap; }
+        .summary-bar .sum-after { position:absolute; left:100%; margin-left:8px; top:-6px; font-size:0.65rem; white-space:nowrap; }
+        .summary-bar .sum-date-end { font-size:0.6rem; font-weight:500; color:var(--text-muted); margin-right:6px; }
+        .gantt-bar.summary-bar.selected { outline:2px solid var(--primary); outline-offset:3px; }
         .gantt-bar {
             position: absolute;
             height: 22px;
@@ -1854,7 +1861,7 @@
         // ═══════════════════════════════════════════════════════════════════════
         // VERSION
         // ═══════════════════════════════════════════════════════════════════════
-        const WIDGET_VERSION = 'V50';
+        const WIDGET_VERSION = 'V51';
         console.log('[GANTT] ══ Widget version', WIDGET_VERSION, '══');
 
         // ═══════════════════════════════════════════════════════════════════════
@@ -3432,6 +3439,16 @@
                             <span class="bar-label-after-end">${escapeHtml(titre)}</span>`;
                     }
                     const dureeJours = summary ? getDaysDiff(taskStart, taskEnd) : (t[COL.duree] || 0);
+                    if (summary) {
+                        const c = barColor || '#555';
+                        html += `
+                        <div class="gantt-bar summary-bar${sel}" style="left: ${left}px; width: ${width}px; top: ${top + 8}px; background:${c}; --c:${c};"
+                             data-id="${t.id}" data-title="${titre}" data-start="${formatDate(taskStart)}" data-end="${formatDate(getEffectiveEnd(t))}" data-duree="${dureeJours}">
+                            <span class="sum-date-start">${dStart}</span>
+                            <span class="sum-after"><span class="sum-date-end">${dEnd}</span>${escapeHtml(dureeStr ? titre + ' - ' + dureeStr : titre)}</span>
+                        </div>`;
+                        return;
+                    }
                     html += `
                         <div class="gantt-bar p${p}${sel}${summary ? ' summary-bar' : ''}" style="left: ${left}px; width: ${width}px; top: ${top}px; ${barStyle}" 
                              data-id="${t.id}" data-title="${titre}" data-start="${formatDate(taskStart)}" data-end="${formatDate(getEffectiveEnd(t))}" data-duree="${dureeJours}">
