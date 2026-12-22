@@ -1777,7 +1777,7 @@
     </div>
 
     <div class="gantt-container">
-        <div class="list-resizer" id="listResizer" title="Glisser pour élargir ou réduire la colonne des tâches"></div>
+        <div class="list-resizer" id="listResizer" title="Glisser pour élargir ou réduire la colonne (double-clic : largeur par défaut)"></div>
         <div class="gantt-header">
             <div class="task-list-header">
                 <span id="listHeaderLabel">Tâches</span>
@@ -1898,7 +1898,7 @@
         // ═══════════════════════════════════════════════════════════════════════
         // VERSION
         // ═══════════════════════════════════════════════════════════════════════
-        const WIDGET_VERSION = 'V55';
+        const WIDGET_VERSION = 'V56';
         console.log('[GANTT] ══ Widget version', WIDGET_VERSION, '══');
 
         // ═══════════════════════════════════════════════════════════════════════
@@ -2059,6 +2059,7 @@
         ];
         let listCols = { debut: false, fin: false, duree: false, retard: false };
         let listWidth = 260;
+        let compactWidth = 260; // largeur de la colonne des opérations en vue Compact
         function availableListCols() {
             return LIST_COLS.filter(c => !c.needs || (COL[c.needs] && tasks.some(t => COL[c.needs] in t)));
         }
@@ -2071,6 +2072,8 @@
                 if (c) listCols = { ...listCols, ...c };
                 const w = parseInt(localStorage.getItem(getScopedStorageKey('taskflow_gantt_list_width')));
                 if (w >= 180) listWidth = w;
+                const cw = parseInt(localStorage.getItem(getScopedStorageKey('taskflow_gantt_compact_width')));
+                if (cw >= 160) compactWidth = cw;
             } catch(e) {}
             applyListWidth();
         }
@@ -2078,14 +2081,13 @@
             try {
                 localStorage.setItem(getScopedStorageKey('taskflow_gantt_list_cols'), JSON.stringify(listCols));
                 localStorage.setItem(getScopedStorageKey('taskflow_gantt_list_width'), String(listWidth));
+                localStorage.setItem(getScopedStorageKey('taskflow_gantt_compact_width'), String(compactWidth));
             } catch(e) {}
         }
         function applyListWidth() {
             // La largeur réglée ne s'applique qu'à la vue Projet ; la vue Compact garde la sienne
-            const w = layoutMode === 'single' ? listWidth : 260;
+            const w = layoutMode === 'single' ? listWidth : compactWidth;
             document.documentElement.style.setProperty('--task-list-width', w + 'px');
-            const rz = document.getElementById('listResizer');
-            if (rz) rz.style.display = layoutMode === 'single' ? '' : 'none';
         }
         function minListWidth() {
             return 230 + shownListCols().reduce((a, c) => a + c.w, 0);
@@ -2135,11 +2137,17 @@
             if (!rz) return;
             rz.addEventListener('mousedown', (e) => {
                 e.preventDefault(); e.stopPropagation();
-                const x0 = e.clientX, w0 = listWidth;
+                const compact = layoutMode === 'compact';
+                const x0 = e.clientX, w0 = compact ? compactWidth : listWidth;
+                let raf = null;
                 const max = Math.max(300, (document.querySelector('.gantt-container')?.clientWidth || 1200) * 0.7);
                 document.body.classList.add('resizing-list');
                 const move = (ev) => {
-                    listWidth = Math.round(Math.min(max, Math.max(minListWidth(), w0 + ev.clientX - x0)));
+                    const w = Math.round(Math.min(max, Math.max(compact ? 160 : minListWidth(), w0 + ev.clientX - x0)));
+                    if (compact) {
+                        compactWidth = w;
+                        if (!raf) raf = requestAnimationFrame(() => { raf = null; render(); }); // les libellés sont redessinés
+                    } else listWidth = w;
                     applyListWidth();
                 };
                 const up = () => {
@@ -2153,8 +2161,10 @@
                 document.addEventListener('mousemove', move);
                 document.addEventListener('mouseup', up);
             });
-            rz.addEventListener('dblclick', () => { // double-clic : largeur adaptée aux colonnes affichées
-                listWidth = Math.max(260, minListWidth() + 90); applyListWidth(); saveListPrefs(); render();
+            rz.addEventListener('dblclick', () => { // double-clic : largeur par défaut / adaptée aux colonnes affichées
+                if (layoutMode === 'compact') compactWidth = 260;
+                else listWidth = Math.max(260, minListWidth() + 90);
+                applyListWidth(); saveListPrefs(); render();
             });
         }
 
@@ -2243,7 +2253,7 @@
         // Largeur disponible pour la frise, en pixels
         function getAvailableTimelineWidth() {
             const container = document.getElementById(layoutMode === 'compact' ? 'compactView' : 'timelineBody');
-            const LW = layoutMode === 'compact' ? 260 : 0;
+            const LW = layoutMode === 'compact' ? compactWidth : 0;
             return container ? (container.clientWidth || 800) - LW : 800;
         }
 
@@ -2276,7 +2286,7 @@
             const cfg = VIEW_CONFIG[currentView];
             const containerId = layoutMode === 'compact' ? 'compactView' : 'timelineBody';
             const container = document.getElementById(containerId);
-            const LW = layoutMode === 'compact' ? 260 : 0;
+            const LW = layoutMode === 'compact' ? compactWidth : 0;
             const availWidth = container ? (container.clientWidth || 800) - LW : 800;
             const count = Math.floor(availWidth / cfg.cellWidth);
             return Math.max(count, cfg.minCells);
@@ -3327,7 +3337,7 @@
             const cells = getViewCells();
             const totalDays = getTotalDays();
             const totalWidth = n * cfg.cellWidth;
-            const LW = 260; // largeur colonne label
+            const LW = compactWidth; // largeur de la colonne des opérations (réglable)
             const ROW_H = 52;
 
             // Grouper les tâches par projet (en respectant les filtres actifs).
