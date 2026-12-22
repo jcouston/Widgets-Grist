@@ -602,6 +602,12 @@
         .tcols { display:flex; flex-shrink:0; gap:0; }
         .tcol { font-size:0.66rem; color:var(--text); text-align:right; padding-left:6px; white-space:nowrap;
             overflow:hidden; text-overflow:ellipsis; font-variant-numeric:tabular-nums; }
+        .task-show-chk { margin:0 2px 0 0; cursor:pointer; flex-shrink:0; }
+        .task-row.task-masked { opacity:0.45; }
+        .task-row.task-masked .task-name { text-decoration:line-through; }
+        .gantt-bar.task-masked, .gantt-milestone.task-masked { opacity:0.25; }
+        #selTasksBtn.has-hidden { border-color:#d97706; color:#b45309; font-weight:600; background:#fff7ed; }
+        #selTasksBtn.active { border-color:var(--primary); color:white; background:var(--primary); }
         .tcol-edit { cursor:text; border-radius:3px; }
         .tcol-edit:hover { background:var(--primary-light); outline:1px dashed var(--primary); outline-offset:-1px; }
         .tcol-input { width:100%; font-size:0.66rem; padding:1px 2px; border:1px solid var(--primary); border-radius:3px;
@@ -1788,6 +1794,8 @@
                 <span id="sortInfo" style="font-size: 0.65rem; color: var(--text-muted); font-weight: normal;">Par date</span>
                 <span id="levelBtns" class="level-btns" style="display:none" title="Niveaux de tâches affichés">Niveaux
                     <button onclick="showLevels(1)">1</button><button onclick="showLevels(2)">2</button><button onclick="showLevels('all')">Tout</button></span>
+                <button class="list-cols-btn" id="selTasksBtn" style="display:none" onclick="toggleTaskSelectMode()">☑ Tâches</button>
+                <button class="list-cols-btn" id="showAllBtn" style="display:none" onclick="showAllTasks()" title="Réafficher toutes les tâches de l'opération">Tout afficher</button>
                 <span class="list-cols-btn-wrap" id="listColsWrap" style="display:none">
                     <button class="list-cols-btn" onclick="toggleListColsMenu(event)" title="Colonnes affichées">Colonnes ▾</button>
                     <div class="list-cols-menu" id="listColsMenu"></div>
@@ -1902,7 +1910,7 @@
         // ═══════════════════════════════════════════════════════════════════════
         // VERSION
         // ═══════════════════════════════════════════════════════════════════════
-        const WIDGET_VERSION = 'V58';
+        const WIDGET_VERSION = 'V59';
         console.log('[GANTT] ══ Widget version', WIDGET_VERSION, '══');
 
         // ═══════════════════════════════════════════════════════════════════════
@@ -2272,9 +2280,58 @@
             });
         }
 
+        // ── Tâches masquées à la main (V59, vue Projet) ───────────────────────────
+        // Mémorisées dans le navigateur jusqu'à « Tout afficher » : on peut décocher, regarder,
+        // décocher encore… sans tout refaire. Décocher une tâche masque aussi ses sous-tâches.
+        let hiddenTasks = new Set();
+        let taskSelectMode = false;
+        function loadHiddenTasks() {
+            try { hiddenTasks = new Set(JSON.parse(localStorage.getItem(getScopedStorageKey('taskflow_gantt_hidden')) || '[]')); }
+            catch(e) { hiddenTasks = new Set(); }
+        }
+        function saveHiddenTasks() {
+            try { localStorage.setItem(getScopedStorageKey('taskflow_gantt_hidden'), JSON.stringify([...hiddenTasks])); } catch(e) {}
+        }
+        // Vrai si la tâche ou l'une de ses parentes est décochée
+        function isHiddenByUser(t) {
+            const byId = childrenIndex.size ? null : null;
+            let cur = t, guard = 0;
+            while (cur && guard++ < 20) {
+                if (hiddenTasks.has(cur.id)) return true;
+                const p = getParentId(cur);
+                cur = p ? tasks.find(x => x.id === p) : null;
+            }
+            return false;
+        }
+        // Tâches masquées parmi celles des opérations affichées
+        function hiddenCountShown() {
+            const shown = new Set(getFilteredTasks().map(t => t.id));
+            return [...hiddenTasks].filter(id => shown.has(id)).length;
+        }
+        function toggleTaskSelectMode() { taskSelectMode = !taskSelectMode; render(); }
+        function showAllTasks() {
+            const shown = new Set(getFilteredTasks().map(t => t.id));
+            hiddenTasks = new Set([...hiddenTasks].filter(id => !shown.has(id))); // n'efface que l'opération affichée
+            saveHiddenTasks(); render();
+        }
+        function renderSelectBtn() {
+            const b = document.getElementById('selTasksBtn'), a = document.getElementById('showAllBtn');
+            if (!b) return;
+            const on = layoutMode === 'single';
+            b.style.display = on ? '' : 'none';
+            const n = on ? hiddenCountShown() : 0;
+            b.textContent = taskSelectMode ? '✓ Terminer' : (n ? `☑ ${n} masquée${n > 1 ? 's' : ''}` : '☑ Tâches');
+            b.classList.toggle('has-hidden', !taskSelectMode && n > 0);
+            b.classList.toggle('active', taskSelectMode);
+            b.title = taskSelectMode ? 'Terminer le choix des tâches affichées' : 'Choisir les tâches affichées (cocher / décocher)';
+            if (a) a.style.display = on && n ? '' : 'none';
+        }
+
         // Ajoute les tâches d'une opération dans l'ordre de la hiérarchie (parents puis sous-tâches)
         function pushTaskRows(list, rows) {
-            if (!hierarchyActive()) { list.forEach(t => rows.push({ type: 'task', task: t, depth: 0 })); return; }
+            const masked = (t) => layoutMode === 'single' && isHiddenByUser(t);
+            if (!taskSelectMode) list = list.filter(t => !masked(t));
+            if (!hierarchyActive()) { list.forEach(t => rows.push({ type: 'task', task: t, depth: 0, masked: masked(t) })); return; }
             const inList = new Set(list.map(t => t.id));
             const pos = new Map(list.map((t, i) => [t.id, i])); // ordre du tri choisi (date par défaut)
             const kids = new Map(), roots = [];
@@ -2292,7 +2349,7 @@
                 arr.sort(cmp).forEach((t, i) => {
                     const num = prefix ? prefix + '.' + (i + 1) : String(i + 1);
                     const ch = kids.get(t.id) || [];
-                    rows.push({ type: 'task', task: t, depth, num, summary: hasChildren(t) });
+                    rows.push({ type: 'task', task: t, depth, num, summary: hasChildren(t), masked: masked(t) });
                     if (ch.length && !collapsedTasks.has(t.id) && depth < 20) walk(ch, depth + 1, num);
                 });
             };
@@ -2365,7 +2422,7 @@
         // ajustée à la largeur de l'écran. Recalculée quand on change de vue ou de taille.
         function fitViewToTasks() {
             let first = null, last = null;
-            getFilteredTasks().forEach(t => {
+            getFilteredTasks().filter(t => !(layoutMode === 'single' && isHiddenByUser(t))).forEach(t => {
                 const start = getEffectiveStart(t), end = getEffectiveEnd(t);
                 if (start && (!first || start < first)) first = start;
                 if (end && (!last || end > last)) last = end;
@@ -3332,8 +3389,10 @@
 
 
             const rows = getOrderedRows();
+            renderSelectBtn();
+            renderListColsHead();
             if (!rows.some(r => r.type === 'task')) {
-                list.innerHTML = '<div style="padding:40px;text-align:center;color:var(--text-muted);">Aucune tâche</div>';
+                list.innerHTML = '<div style="padding:40px;text-align:center;color:var(--text-muted);">Aucune tâche' + (hiddenCountShown() ? ' affichée : cliquez sur « Tout afficher » ou « ☑ » pour en recocher' : '') + '</div>';
                 return;
             }
 
@@ -3364,8 +3423,10 @@
                         ? `<span class="tree-toggle" data-toggle="${t.id}" title="${collapsedTasks.has(t.id) ? 'Déplier' : 'Replier'}"><span class="tri ${collapsedTasks.has(t.id) ? 'right' : 'down'}"></span></span>`
                         : '<span class="tree-toggle tree-leaf"></span>';
                     const nom = tree ? `<span class="tree-num">${row.num || ''}</span>${escapeHtml(titre)}` : escapeHtml(titreOrder);
-                    html += `<div class="task-row${sel}${row.summary ? ' summary-row' : ''}" data-id="${t.id}" style="height:${ROW_H}px;box-sizing:border-box;${depth ? `padding-left:${depth * 16}px;` : ''}">
-                        ${drag}${toggle}
+                    const chk = (layoutMode === 'single' && taskSelectMode)
+                        ? `<input type="checkbox" class="task-show-chk" data-show="${t.id}" ${hiddenTasks.has(t.id) ? '' : 'checked'} ${!hiddenTasks.has(t.id) && row.masked ? 'disabled title="Masquée avec sa tâche parente"' : 'title="Afficher cette tâche"'}>` : '';
+                    html += `<div class="task-row${sel}${row.summary ? ' summary-row' : ''}${row.masked ? ' task-masked' : ''}" data-id="${t.id}" style="height:${ROW_H}px;box-sizing:border-box;${depth ? `padding-left:${depth * 16}px;` : ''}">
+                        ${chk}${drag}${toggle}
                         <div class="task-priority-bar p${p}"></div>
                         <div class="task-info">
                             <div class="task-name">${jalon ? '<span class="milestone-icon">◆</span> ' : ''}${nom}</div>
@@ -3379,6 +3440,17 @@
             });
 
             list.innerHTML = html;
+
+            // Cocher / décocher les tâches affichées
+            list.querySelectorAll('.task-show-chk').forEach(cb => {
+                cb.addEventListener('click', (e) => e.stopPropagation());
+                cb.addEventListener('change', () => {
+                    const id = parseInt(cb.dataset.show);
+                    cb.checked ? hiddenTasks.delete(id) : hiddenTasks.add(id);
+                    saveHiddenTasks(); render();
+                });
+            });
+            renderSelectBtn();
 
             // Saisie directe dans les colonnes
             list.querySelectorAll('.tcol[data-edit]').forEach(el => {
@@ -3750,6 +3822,7 @@
             }
 
             grid.innerHTML = html;
+            rows.forEach(rw => { if (rw.masked) grid.querySelectorAll(`[data-id="${rw.task.id}"]`).forEach(el => el.classList.add('task-masked')); });
             lastRenderedRows = rows;
             renderDependencies(taskRows.map(r => r.task), start, rows);
 
@@ -4920,6 +4993,7 @@
             buildHierarchyIndex();
             loadCollapsedTasks();
             loadListPrefs();
+            loadHiddenTasks();
             gristReady = true;
             sortTasks();
             updateFilterMenus();
