@@ -608,13 +608,13 @@
         /* Tâche récapitulative : trait fin centré sur la ligne, pointes aux extrémités, texte à l'extérieur */
         .gantt-bar.summary-bar { height:8px; padding:0; border-radius:1px; box-shadow:none; overflow:visible;
             filter:brightness(0.8); color:var(--text, #1f2937); font-weight:700; }
-        .gantt-bar.summary-bar::before, .gantt-bar.summary-bar::after { content:''; position:absolute; top:1px;
-            border-left:6px solid transparent; border-right:6px solid transparent; border-top:12px solid var(--c, #555); }
-        .gantt-bar.summary-bar::before { left:-6px; }
-        .gantt-bar.summary-bar::after { right:-6px; }
-        .summary-bar .sum-date-start { position:absolute; right:100%; margin-right:9px; top:-4px; font-size:0.6rem;
+        .gantt-bar.summary-bar::before, .gantt-bar.summary-bar::after { content:''; position:absolute; top:100%;
+            border-left:6px solid transparent; border-right:6px solid transparent; border-top:7px solid var(--c, #555); }
+        .gantt-bar.summary-bar::before { left:0; }
+        .gantt-bar.summary-bar::after { right:0; }
+        .summary-bar .sum-date-start { position:absolute; right:100%; margin-right:4px; top:-3px; font-size:0.6rem;
             font-weight:500; color:var(--text-muted); white-space:nowrap; }
-        .summary-bar .sum-after { position:absolute; left:100%; margin-left:9px; top:-5px; font-size:0.65rem; white-space:nowrap; }
+        .summary-bar .sum-after { position:absolute; left:100%; margin-left:4px; top:-4px; font-size:0.65rem; white-space:nowrap; }
         .summary-bar .sum-date-end { font-size:0.6rem; font-weight:500; color:var(--text-muted); margin-right:6px; }
         .gantt-bar.summary-bar.selected { outline:2px solid var(--primary); outline-offset:3px; }
         .gantt-bar {
@@ -1519,7 +1519,7 @@
         <button class="banner-btn" onclick="openConfigPanel()">Reconfigurer</button>
     </div>
 
-    <div style="position:fixed;bottom:10px;left:10px;z-index:3000;background:#b45309;color:#fff;padding:4px 10px;border-radius:4px;font-size:0.7rem;font-weight:700;pointer-events:none;">VERSION DE TEST - V52</div>
+    <div style="position:fixed;bottom:10px;left:10px;z-index:3000;background:#b45309;color:#fff;padding:4px 10px;border-radius:4px;font-size:0.7rem;font-weight:700;pointer-events:none;">VERSION DE TEST - V53</div>
     <div class="header-toggle-strip" id="headerToggleStrip">
         <div class="header-toggle-title">
             <strong>Gantt</strong>
@@ -1862,7 +1862,7 @@
         // ═══════════════════════════════════════════════════════════════════════
         // VERSION
         // ═══════════════════════════════════════════════════════════════════════
-        const WIDGET_VERSION = 'V52-test';
+        const WIDGET_VERSION = 'V53-test';
         console.log('[GANTT] ══ Widget version', WIDGET_VERSION, '══');
 
         // ═══════════════════════════════════════════════════════════════════════
@@ -3441,9 +3441,10 @@
                     }
                     const dureeJours = summary ? getDaysDiff(taskStart, taskEnd) : (t[COL.duree] || 0);
                     if (summary) {
+                        const SUMMARY_TIP = 6; // demi-largeur de la pointe (px)
                         const c = barColor || '#555';
                         html += `
-                        <div class="gantt-bar summary-bar${sel}" style="left: ${left}px; width: ${width}px; top: ${top + 7}px; background:${c}; --c:${c};"
+                        <div class="gantt-bar summary-bar${sel}" style="left: ${left - SUMMARY_TIP}px; width: ${width + 2 * SUMMARY_TIP}px; top: ${top + 7}px; background:${c}; --c:${c};"
                              data-id="${t.id}" data-title="${titre}" data-start="${formatDate(taskStart)}" data-end="${formatDate(getEffectiveEnd(t))}" data-duree="${dureeJours}">
                             <span class="sum-date-start">${dStart}</span>
                             <span class="sum-after"><span class="sum-date-end">${dEnd}</span>${escapeHtml(dureeStr ? titre + ' - ' + dureeStr : titre)}</span>
