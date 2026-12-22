@@ -2058,7 +2058,7 @@
         let listCols = { debut: false, fin: false, duree: false, retard: false };
         let listWidth = 260;
         function availableListCols() {
-            return LIST_COLS.filter(c => !c.needs || (COL[c.needs] && tasks.some(t => c.needs in t)));
+            return LIST_COLS.filter(c => !c.needs || (COL[c.needs] && tasks.some(t => COL[c.needs] in t)));
         }
         function shownListCols() {
             return layoutMode === 'single' ? availableListCols().filter(c => listCols[c.key]) : [];
