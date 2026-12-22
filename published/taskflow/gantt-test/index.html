@@ -1554,7 +1554,7 @@
         <button class="banner-btn" onclick="openConfigPanel()">Reconfigurer</button>
     </div>
 
-    <div style="position:fixed;bottom:10px;left:10px;z-index:3000;background:#b45309;color:#fff;padding:4px 10px;border-radius:4px;font-size:0.7rem;font-weight:700;pointer-events:none;">VERSION DE TEST - V57</div>
+    <div style="position:fixed;bottom:10px;left:10px;z-index:3000;background:#b45309;color:#fff;padding:4px 10px;border-radius:4px;font-size:0.7rem;font-weight:700;pointer-events:none;">VERSION DE TEST - V58</div>
     <div class="header-toggle-strip" id="headerToggleStrip">
         <div class="header-toggle-title">
             <strong>Gantt</strong>
@@ -1782,7 +1782,7 @@
     </div>
 
     <div class="gantt-container">
-        <div class="list-resizer" id="listResizer" title="Glisser pour élargir ou réduire la colonne (double-clic : largeur par défaut)"></div>
+        <div class="list-resizer" id="listResizer" title="Glisser pour élargir ou réduire la colonne (double-clic : ajuster au nom le plus long)"></div>
         <div class="gantt-header">
             <div class="task-list-header">
                 <span id="listHeaderLabel">Tâches</span>
@@ -1903,7 +1903,7 @@
         // ═══════════════════════════════════════════════════════════════════════
         // VERSION
         // ═══════════════════════════════════════════════════════════════════════
-        const WIDGET_VERSION = 'V57-test';
+        const WIDGET_VERSION = 'V58-test';
         console.log('[GANTT] ══ Widget version', WIDGET_VERSION, '══');
 
         // ═══════════════════════════════════════════════════════════════════════
@@ -2215,6 +2215,30 @@
             const head = document.getElementById('listColsHead');
             if (head) head.innerHTML = shownListCols().map(c => `<span class="tcol" style="width:${c.w}px">${c.label}</span>`).join('');
         }
+        // Largeur ajustée au plus long nom affiché (opérations filtrées en Compact, tâches visibles en Projet),
+        // comme le double-clic sur une bordure de colonne d'un tableur
+        function autoFitListWidth() {
+            const compact = layoutMode === 'compact';
+            const sel = compact ? '#compactView .compact-label-nom' : '#taskList .task-name';
+            let extra = 0;
+            document.querySelectorAll(sel).forEach(el => { extra = Math.max(extra, el.scrollWidth - el.clientWidth); });
+            const max = Math.max(300, (document.querySelector('.gantt-container')?.clientWidth || 1200) * 0.7);
+            const cur = compact ? compactWidth : listWidth;
+            let w = cur + extra + 8;
+            if (!document.querySelector(sel)) w = 260;
+            // Réduire aussi : si tout tient largement, on resserre jusqu'au plus long nom
+            if (extra === 0) {
+                let free = Infinity;
+                document.querySelectorAll(sel).forEach(el => {
+                    const range = document.createRange(); range.selectNodeContents(el);
+                    free = Math.min(free, el.clientWidth - range.getBoundingClientRect().width);
+                });
+                if (isFinite(free)) w = cur - free + 8;
+            }
+            w = Math.round(Math.min(max, Math.max(compact ? 160 : minListWidth(), w)));
+            if (compact) compactWidth = w; else listWidth = w;
+            applyListWidth(); saveListPrefs(); render();
+        }
         function initListResizer() {
             const rz = document.getElementById('listResizer');
             if (!rz) return;
@@ -2244,10 +2268,8 @@
                 document.addEventListener('mousemove', move);
                 document.addEventListener('mouseup', up);
             });
-            rz.addEventListener('dblclick', () => { // double-clic : largeur par défaut / adaptée aux colonnes affichées
-                if (layoutMode === 'compact') compactWidth = 260;
-                else listWidth = Math.max(260, minListWidth() + 90);
-                applyListWidth(); saveListPrefs(); render();
+            rz.addEventListener('dblclick', () => { // double-clic : largeur ajustée au nom le plus long affiché
+                autoFitListWidth();
             });
         }
 
