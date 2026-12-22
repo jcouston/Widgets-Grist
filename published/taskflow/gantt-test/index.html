@@ -602,6 +602,10 @@
         .tcols { display:flex; flex-shrink:0; gap:0; }
         .tcol { font-size:0.66rem; color:var(--text); text-align:right; padding-left:6px; white-space:nowrap;
             overflow:hidden; text-overflow:ellipsis; font-variant-numeric:tabular-nums; }
+        .tcol-edit { cursor:text; border-radius:3px; }
+        .tcol-edit:hover { background:var(--primary-light); outline:1px dashed var(--primary); outline-offset:-1px; }
+        .tcol-input { width:100%; font-size:0.66rem; padding:1px 2px; border:1px solid var(--primary); border-radius:3px;
+            box-sizing:border-box; font-family:inherit; }
         .tcols-head .tcol { color:var(--text-muted); font-weight:600; font-size:0.62rem; }
         .task-row.summary-row .tcol { font-weight:700; }
         .list-cols-btn-wrap { position:relative; white-space:nowrap; }
@@ -1550,7 +1554,7 @@
         <button class="banner-btn" onclick="openConfigPanel()">Reconfigurer</button>
     </div>
 
-    <div style="position:fixed;bottom:10px;left:10px;z-index:3000;background:#b45309;color:#fff;padding:4px 10px;border-radius:4px;font-size:0.7rem;font-weight:700;pointer-events:none;">VERSION DE TEST - V56</div>
+    <div style="position:fixed;bottom:10px;left:10px;z-index:3000;background:#b45309;color:#fff;padding:4px 10px;border-radius:4px;font-size:0.7rem;font-weight:700;pointer-events:none;">VERSION DE TEST - V57</div>
     <div class="header-toggle-strip" id="headerToggleStrip">
         <div class="header-toggle-title">
             <strong>Gantt</strong>
@@ -1899,7 +1903,7 @@
         // ═══════════════════════════════════════════════════════════════════════
         // VERSION
         // ═══════════════════════════════════════════════════════════════════════
-        const WIDGET_VERSION = 'V56-test';
+        const WIDGET_VERSION = 'V57-test';
         console.log('[GANTT] ══ Widget version', WIDGET_VERSION, '══');
 
         // ═══════════════════════════════════════════════════════════════════════
@@ -2125,8 +2129,86 @@
                 if (k === 'retard') { const v = Number(t[COL.retard]); return sum || !v ? '' : (v > 0 ? '+' : '') + v + ' j'; }
                 return '';
             };
-            return `<div class="tcols">${cols.map(c => `<span class="tcol" style="width:${c.w}px" title="${escapeHtml(val(c.key))}">${escapeHtml(val(c.key))}</span>`).join('')}</div>`;
+            // Saisie directe (V57) : cellules modifiables d'un clic, sauf tâche récapitulative
+            const preds = hasPredecesseurs(t);
+            const editable = (k) => {
+                if (sum) return [false, 'Tâche récapitulative : ses dates viennent de ses sous-tâches'];
+                if (k === 'debut' && preds) return [false, 'Début fixé par les prédécesseurs : modifiez le retard ou le prédécesseur'];
+                return [true, 'Cliquer pour modifier'];
+            };
+            return `<div class="tcols">${cols.map(c => {
+                const [ok, tip] = editable(c.key);
+                return `<span class="tcol${ok ? ' tcol-edit' : ''}" style="width:${c.w}px" ${ok ? `data-edit="${c.key}" data-id="${t.id}"` : ''} title="${escapeHtml(tip)}">${escapeHtml(val(c.key))}</span>`;
+            }).join('')}</div>`;
         }
+        // Éditeur d'une cellule : Entrée ou sortie du champ = enregistrer, Échap = annuler
+        function startCellEdit(cell) {
+            if (cell.querySelector('input')) return;
+            const key = cell.dataset.edit, id = parseInt(cell.dataset.id);
+            const t = tasks.find(x => x.id === id);
+            if (!t) return;
+            const st = getEffectiveStart(t), en = getDisplayEnd(t);
+            const input = document.createElement('input');
+            input.className = 'tcol-input';
+            if (key === 'debut' || key === 'fin') {
+                input.type = 'date';
+                // Jour affiché (arrondi au jour UTC, comme les dates Grist)
+                const isoDay = (d) => d ? new Date(Math.round(d.getTime() / 86400000) * 86400000).toISOString().slice(0, 10) : '';
+                input.value = isoDay(key === 'debut' ? st : en);
+            } else {
+                input.type = 'text';
+                input.value = key === 'duree' ? formatDureeTexteFromDate(t[COL.duree], st) : String(t[COL.retard] || 0);
+                if (key === 'duree') input.placeholder = 'ex : 3m, 45j';
+            }
+            const initial = input.value;
+            cell.textContent = '';
+            cell.appendChild(input);
+            input.focus();
+            if (input.select) input.select();
+            let done = false;
+            const finish = async (save) => {
+                if (done) return; done = true;
+                if (!save || input.value === initial) { render(); return; }
+                const updates = cellUpdates(t, key, input.value);
+                if (!updates) { showToast('Valeur non reconnue', 'warning'); render(); return; }
+                try {
+                    await grist.docApi.applyUserActions([['UpdateRecord', TABLE.tasks, id, updates]]);
+                    showToast('Enregistré', 'success');
+                    await loadAllData();
+                } catch(e) { showToast('Erreur : modification refusée', 'error'); render(); }
+            };
+            input.addEventListener('keydown', (e) => {
+                if (e.key === 'Enter') { e.preventDefault(); finish(true); }
+                else if (e.key === 'Escape') { e.preventDefault(); finish(false); }
+            });
+            input.addEventListener('blur', () => finish(true));
+            input.addEventListener('click', (e) => e.stopPropagation());
+        }
+        // Valeurs à écrire dans Grist pour une cellule modifiée (null si saisie invalide)
+        function cellUpdates(t, key, v) {
+            const st = getEffectiveStart(t);
+            if (key === 'debut') {
+                if (!v) return null;
+                // Le début affiché inclut le retard au démarrage : la date saisie est reculée d'autant
+                const d = addDays(new Date(v + 'T00:00:00'), -getStartLagDays(t));
+                return { [COL.dateDebut]: dateToGrist(d) };
+            }
+            if (key === 'fin') {
+                if (!v || !st) return null;
+                const jours = getDaysDiff(st, addDays(new Date(v + 'T00:00:00'), 1)); // fin affichée = dernier jour
+                return jours >= 0 ? { [COL.duree]: jours } : null;
+            }
+            if (key === 'duree') {
+                const n = parseDureeEnJours(v, st);
+                return (n || n === 0) ? { [COL.duree]: n } : null;
+            }
+            if (key === 'retard') {
+                const n = parseInt(String(v).replace(/[^\d-]/g, ''), 10);
+                return isNaN(n) ? null : { [COL.retard]: n };
+            }
+            return null;
+        }
+
         function renderListColsHead() {
             const wrap = document.getElementById('listColsWrap');
             if (wrap) wrap.style.display = layoutMode === 'single' ? '' : 'none';
@@ -2354,8 +2436,8 @@
             var s = str, matched = false;
             var comp = { ans: 0, mois: 0, sem: 0, j: 0 };
             var patterns = [
-                { key: 'ans',  re: /(\d+(?:\.\d+)?)\s*(?:ans?|ann.es?|years?)/i },
-                { key: 'mois', re: /(\d+(?:\.\d+)?)\s*(?:mois|months?|mo)/i },
+                { key: 'ans',  re: /(\d+(?:\.\d+)?)\s*(?:ans?|ann.es?|years?|a)(?![a-z])/i },
+                { key: 'mois', re: /(\d+(?:\.\d+)?)\s*(?:mois|months?|mo|m)(?![a-z])/i },
                 { key: 'sem',  re: /(\d+(?:\.\d+)?)\s*(?:sem(?:aines?)?|weeks?|w)/i },
                 { key: 'j',    re: /(\d+(?:\.\d+)?)\s*(?:jours?|days?|j|d)(?!\w)/i },
             ];
@@ -3276,6 +3358,11 @@
             });
 
             list.innerHTML = html;
+
+            // Saisie directe dans les colonnes
+            list.querySelectorAll('.tcol[data-edit]').forEach(el => {
+                el.addEventListener('click', (e) => { e.stopPropagation(); startCellEdit(el); });
+            });
 
             // Replier / déplier une tâche récapitulative
             list.querySelectorAll('.tree-toggle[data-toggle]').forEach(el => {
