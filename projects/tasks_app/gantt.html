@@ -594,6 +594,22 @@
         .grid-row.group-row { background: var(--bg); border-bottom: 1px solid var(--border); }
 
         /* === GANTT BARS === */
+        .tree-toggle { display:inline-flex; width:16px; min-width:16px; justify-content:center; align-items:center;
+            cursor:pointer; color:var(--text-muted); font-size:0.7rem; user-select:none; }
+        .tree-toggle:hover { color:var(--primary); }
+        .tree-toggle.tree-leaf { cursor:default; }
+        .tree-num { color:var(--text-muted); font-weight:400; font-size:0.85em; margin-right:5px; }
+        .task-row.summary-row .task-name { font-weight:700; }
+        .level-btns { font-size:0.62rem; color:var(--text-muted); font-weight:normal; white-space:nowrap; }
+        .level-btns button { font-size:0.62rem; padding:0 5px; margin-left:2px; border:1px solid var(--border);
+            border-radius:3px; background:var(--card, #fff); cursor:pointer; color:inherit; }
+        .level-btns button:hover { border-color:var(--primary); color:var(--primary); }
+        .summary-note { font-size:0.72rem; background:var(--primary-light); border-radius:5px; padding:6px 8px; margin-bottom:8px; }
+        .gantt-bar.summary-bar { font-weight:700; border-radius:2px; box-shadow: inset 0 -5px 0 rgba(0,0,0,0.28); }
+        .gantt-bar.summary-bar::before, .gantt-bar.summary-bar::after { content:''; position:absolute; bottom:-6px;
+            border-left:5px solid transparent; border-right:5px solid transparent; border-top:6px solid rgba(0,0,0,0.5); }
+        .gantt-bar.summary-bar::before { left:-1px; }
+        .gantt-bar.summary-bar::after { right:-1px; }
         .gantt-bar {
             position: absolute;
             height: 22px;
@@ -1727,6 +1743,8 @@
             <div class="task-list-header">
                 <span id="listHeaderLabel">Tâches</span>
                 <span id="sortInfo" style="font-size: 0.65rem; color: var(--text-muted); font-weight: normal;">Par date</span>
+                <span id="levelBtns" class="level-btns" style="display:none" title="Niveaux de tâches affichés">Niveaux
+                    <button onclick="showLevels(1)">1</button><button onclick="showLevels(2)">2</button><button onclick="showLevels('all')">Tout</button></span>
             </div>
             <div class="timeline-header" id="timelineHeaderWrapper">
                 <div class="timeline-header-months" id="timelineMonths"></div>
@@ -1836,7 +1854,7 @@
         // ═══════════════════════════════════════════════════════════════════════
         // VERSION
         // ═══════════════════════════════════════════════════════════════════════
-        const WIDGET_VERSION = 'V49';
+        const WIDGET_VERSION = 'V50';
         console.log('[GANTT] ══ Widget version', WIDGET_VERSION, '══');
 
         // ═══════════════════════════════════════════════════════════════════════
@@ -1870,7 +1888,11 @@
                     dependDe:     'dependDe',     // RefList → prédécesseurs
                     dateDebutCalc:'dateDebutCalc',
                     dateFinCalc:  'dateFinCalc',
-                    dateDerniereMaj: 'Date_Derniere_Maj'
+                    dateDerniereMaj: 'Date_Derniere_Maj',
+                    // Hiérarchie (facultatif, V50)
+                    tacheParente: 'tacheParente', // Ref → tâche parente (même table)
+                    ordre:        'ordre',        // place parmi les tâches de même parent
+                    couleur:      'couleur'       // couleur de la barre (#RRGGBB), prioritaire sur la catégorie
                 },
                 responsableProjet: {
                     nom:      'Prenom_Nom',  // Nom complet affiché
@@ -1928,6 +1950,85 @@
             if (!dd) return false;
             if (Array.isArray(dd)) return dd.length > 0 && !(dd.length === 1 && dd[0] === 'L');
             return true;
+        }
+
+        // ── Hiérarchie des tâches (V50) ──────────────────────────────────────────
+        // Active seulement si une colonne « Tâche parente » est mappée et utilisée.
+        // Une tâche qui a des sous-tâches est récapitulative : ses dates viennent de
+        // Grist (calculées à partir des sous-tâches), le widget ne les modifie pas.
+        function getParentId(t) {
+            const v = t?.[COL.tacheParente];
+            const n = (typeof v === 'number') ? v : (typeof v === 'string' && /^\d+$/.test(v)) ? Number(v) : 0;
+            return n > 0 ? n : null;
+        }
+        let childrenIndex = new Map(); // id parent → sous-tâches
+        function buildHierarchyIndex() {
+            childrenIndex = new Map();
+            tasks.forEach(t => {
+                const p = getParentId(t);
+                if (!p) return;
+                if (!childrenIndex.has(p)) childrenIndex.set(p, []);
+                childrenIndex.get(p).push(t);
+            });
+        }
+        function hasChildren(t) { return !!(t && childrenIndex.get(t.id)?.length); }
+        function hierarchyActive() { return childrenIndex.size > 0; }
+        function getTaskDepth(t) {
+            const byId = new Map(tasks.map(x => [x.id, x]));
+            let d = 0, p = getParentId(t);
+            while (p && d < 20) { d++; p = getParentId(byId.get(p)); }
+            return d;
+        }
+        function getTaskOrdre(t) {
+            const v = t?.[COL.ordre];
+            return (v === null || v === undefined || v === '' || !isFinite(Number(v))) ? Infinity : Number(v);
+        }
+        // Tâches repliées (mémorisées dans le navigateur)
+        let collapsedTasks = new Set();
+        function loadCollapsedTasks() {
+            try { collapsedTasks = new Set(JSON.parse(localStorage.getItem(getScopedStorageKey('taskflow_gantt_collapsed')) || '[]')); }
+            catch(e) { collapsedTasks = new Set(); }
+        }
+        function saveCollapsedTasks() {
+            try { localStorage.setItem(getScopedStorageKey('taskflow_gantt_collapsed'), JSON.stringify([...collapsedTasks])); } catch(e) {}
+        }
+        function toggleCollapse(id) {
+            collapsedTasks.has(id) ? collapsedTasks.delete(id) : collapsedTasks.add(id);
+            saveCollapsedTasks();
+            render();
+        }
+        // Boutons « Niveaux » : 1 = tâches de niveau 1 seulement, 2 = jusqu'au niveau 2, Tout = tout déplié
+        function showLevels(n) {
+            collapsedTasks = new Set();
+            if (n !== 'all') tasks.forEach(t => { if (hasChildren(t) && getTaskDepth(t) >= n - 1) collapsedTasks.add(t.id); });
+            saveCollapsedTasks();
+            render();
+        }
+        // Ajoute les tâches d'une opération dans l'ordre de la hiérarchie (parents puis sous-tâches)
+        function pushTaskRows(list, rows) {
+            if (!hierarchyActive()) { list.forEach(t => rows.push({ type: 'task', task: t, depth: 0 })); return; }
+            const inList = new Set(list.map(t => t.id));
+            const pos = new Map(list.map((t, i) => [t.id, i])); // ordre du tri choisi (date par défaut)
+            const kids = new Map(), roots = [];
+            list.forEach(t => {
+                const p = getParentId(t);
+                if (p && inList.has(p)) { if (!kids.has(p)) kids.set(p, []); kids.get(p).push(t); }
+                else roots.push(t);
+            });
+            const cmp = (a, b) => {
+                const oa = getTaskOrdre(a), ob = getTaskOrdre(b);
+                if (oa !== ob) return oa === Infinity ? 1 : ob === Infinity ? -1 : oa - ob;
+                return pos.get(a.id) - pos.get(b.id);
+            };
+            const walk = (arr, depth, prefix) => {
+                arr.sort(cmp).forEach((t, i) => {
+                    const num = prefix ? prefix + '.' + (i + 1) : String(i + 1);
+                    const ch = kids.get(t.id) || [];
+                    rows.push({ type: 'task', task: t, depth, num, summary: hasChildren(t) });
+                    if (ch.length && !collapsedTasks.has(t.id) && depth < 20) walk(ch, depth + 1, num);
+                });
+            };
+            walk(roots, 0, '');
         }
 
         // Date de début effective : la date calculée par Grist (prédécesseurs, retard au
@@ -2176,7 +2277,7 @@
         const getDaysDiff = (a, b) => Math.round((b - a) / 86400000);
         const addDays = (d, n) => { const r = new Date(d); r.setDate(r.getDate() + n); return r; };
         const getTaskPriority = (t) => { const p = Number(t?.[COL.priorite]); return (p >= 1 && p <= 4) ? p : 3; };
-        const isJalon = (t) => t?.[COL.duree] === 0 || (getEffectiveStart(t) && getEffectiveEnd(t) && getEffectiveStart(t).toDateString() === getEffectiveEnd(t).toDateString());
+        const isJalon = (t) => !hasChildren(t) && (t?.[COL.duree] === 0 || (getEffectiveStart(t) && getEffectiveEnd(t) && getEffectiveStart(t).toDateString() === getEffectiveEnd(t).toDateString()));
 
         function getAssigneesArray(t) {
             const val = t?.[COL.assignees];
@@ -2225,6 +2326,8 @@
         // Couleur de la barre : issue de DPPI_Categorie_Phase via la Ref titre,
         // ou de la colonne couleur directe si présente.
         function getTaskCouleur(t) {
+            const c = t?.[COL.couleur];
+            if (typeof c === 'string' && /^#[0-9a-f]{3,8}$/i.test(c.trim())) return c.trim();
             // La couleur vient de DPPI_Categorie_Phase via la Ref titre → DPPI_Categorie_Phase.Couleur
             const phaseId = t._phaseId ?? (() => {
                 const val = t[COL.titre];
@@ -2762,6 +2865,22 @@
         // pour que les positions soient parfaitement alignées.
         function getOrderedRows() {
             const filtered = getFilteredTasks();
+            if (layoutMode === 'single' && hierarchyActive()) {
+                // Garder les tâches parentes des tâches affichées (ex. filtre par responsable)
+                const ids = new Set(filtered.map(t => t.id));
+                const byId = new Map(tasks.map(t => [t.id, t]));
+                filtered.slice().forEach(t => {
+                    let p = getParentId(t), guard = 0;
+                    while (p && !ids.has(p) && guard++ < 20) {
+                        const pt = byId.get(p);
+                        if (!pt) break;
+                        ids.add(p); filtered.push(pt);
+                        p = getParentId(pt);
+                    }
+                });
+                const order = new Map(tasks.map((t, i) => [t.id, i]));
+                filtered.sort((a, b) => order.get(a.id) - order.get(b.id));
+            }
             if (layoutMode !== 'single') {
                 return filtered.map(t => ({ type: 'task', task: t }));
             }
@@ -2779,13 +2898,13 @@
                 const pid = String(proj.id);
                 if (byProj[pid] && byProj[pid].length) {
                     rows.push({ type: 'header', projNom: proj[COL_OPS.nom], projId: proj.id });
-                    byProj[pid].forEach(t => rows.push({ type: 'task', task: t }));
+                    pushTaskRows(byProj[pid], rows);
                     seen.add(pid);
                 }
             });
             if (byProj['__none__']) {
                 rows.push({ type: 'header', projNom: 'Sans opération', projId: null });
-                byProj['__none__'].forEach(t => rows.push({ type: 'task', task: t }));
+                pushTaskRows(byProj['__none__'], rows);
             }
             return rows;
         }
@@ -2807,6 +2926,7 @@
         }
 
         function render() {
+            buildHierarchyIndex();
             updatePeriodLabel();
             if (layoutMode === 'compact') {
                 renderCompact();
@@ -2969,11 +3089,17 @@
                     const titreOrder = getTaskTitreOrder(t); // Nom_Order (liste)
                     const projetNom = layoutMode !== 'single' ? getTaskProjetNom(t) : '';
                     const drag = layoutMode !== 'single' ? '<span class="drag-handle">⋮⋮</span>' : '';
-                    html += `<div class="task-row${sel}" data-id="${t.id}" style="height:${ROW_H}px;box-sizing:border-box;">
-                        ${drag}
+                    const tree = layoutMode === 'single' && hierarchyActive();
+                    const depth = tree ? (row.depth || 0) : 0;
+                    const toggle = !tree ? '' : row.summary
+                        ? `<span class="tree-toggle" data-toggle="${t.id}" title="${collapsedTasks.has(t.id) ? 'Déplier' : 'Replier'}">${collapsedTasks.has(t.id) ? '▸' : '▾'}</span>`
+                        : '<span class="tree-toggle tree-leaf"></span>';
+                    const nom = tree ? `<span class="tree-num">${row.num || ''}</span>${escapeHtml(titre)}` : escapeHtml(titreOrder);
+                    html += `<div class="task-row${sel}${row.summary ? ' summary-row' : ''}" data-id="${t.id}" style="height:${ROW_H}px;box-sizing:border-box;${depth ? `padding-left:${depth * 16}px;` : ''}">
+                        ${drag}${toggle}
                         <div class="task-priority-bar p${p}"></div>
                         <div class="task-info">
-                            <div class="task-name">${jalon ? '<span class="milestone-icon">◆</span> ' : ''}${escapeHtml(titreOrder)}</div>
+                            <div class="task-name">${jalon ? '<span class="milestone-icon">◆</span> ' : ''}${nom}</div>
                             ${projetNom ? `<div class="task-projet">${escapeHtml(projetNom)}</div>` : ''}
                             <div class="task-dates">${formatDateShort(tStart)} → ${formatDateShort(tEnd)}</div>
                         </div>
@@ -2983,6 +3109,13 @@
             });
 
             list.innerHTML = html;
+
+            // Replier / déplier une tâche récapitulative
+            list.querySelectorAll('.tree-toggle[data-toggle]').forEach(el => {
+                el.addEventListener('click', (e) => { e.stopPropagation(); toggleCollapse(parseInt(el.dataset.toggle)); });
+            });
+            const lv = document.getElementById('levelBtns');
+            if (lv) lv.style.display = (layoutMode === 'single' && hierarchyActive()) ? '' : 'none';
 
             // Click handlers
             list.querySelectorAll('.task-row').forEach(row => {
@@ -3038,8 +3171,9 @@
             const LW = 260; // largeur colonne label
             const ROW_H = 52;
 
-            // Grouper les tâches par projet (en respectant les filtres actifs)
-            const filteredTasks = getFilteredTasks();
+            // Grouper les tâches par projet (en respectant les filtres actifs).
+            // Les tâches récapitulatives ne sont pas dessinées : leurs sous-tâches le sont.
+            const filteredTasks = getFilteredTasks().filter(t => !hasChildren(t));
             const tasksByProject = {};
             const projectsWithTasks = [];
             projects.forEach(p => {
@@ -3245,6 +3379,7 @@
                 const titre = escapeHtml(getTaskTitre(t));
                 const barColor = getTaskCouleur(t);
                 const barStyle = barColor ? `background:${barColor};` : '';
+                const summary = hasChildren(t);
 
                 if (isJalon(t)) {
                     const left = dateToX(taskStart);
@@ -3265,7 +3400,8 @@
                     const prog = t[COL.progression] || 0;
                     const dStart = formatDateBar(taskStart);
                     const dEnd   = formatDateBar(getDisplayEnd(t));
-                    const dureeStr = formatDureeTexteFromDate(t[COL.duree], taskStart);
+                    const dureeStr = hasChildren(t) ? formatDureeTexteFromDate(getDaysDiff(taskStart, taskEnd), taskStart)
+                                                    : formatDureeTexteFromDate(t[COL.duree], taskStart);
 
                     // Estimation de la place disponible et de la largeur du texte.
                     // On réserve ~30px pour les dates de début/fin à l'intérieur de la barre.
@@ -3295,13 +3431,14 @@
                             <span class="bar-date bar-date-end">${dEnd}</span>
                             <span class="bar-label-after-end">${escapeHtml(titre)}</span>`;
                     }
+                    const dureeJours = summary ? getDaysDiff(taskStart, taskEnd) : (t[COL.duree] || 0);
                     html += `
-                        <div class="gantt-bar p${p}${sel}" style="left: ${left}px; width: ${width}px; top: ${top}px; ${barStyle}" 
-                             data-id="${t.id}" data-title="${titre}" data-start="${formatDate(taskStart)}" data-end="${formatDate(getEffectiveEnd(t))}" data-duree="${t[COL.duree]||0}">
-                            <div class="resize-handle left" data-resize="left"></div>
+                        <div class="gantt-bar p${p}${sel}${summary ? ' summary-bar' : ''}" style="left: ${left}px; width: ${width}px; top: ${top}px; ${barStyle}" 
+                             data-id="${t.id}" data-title="${titre}" data-start="${formatDate(taskStart)}" data-end="${formatDate(getEffectiveEnd(t))}" data-duree="${dureeJours}">
+                            ${summary ? '' : '<div class="resize-handle left" data-resize="left"></div>'}
                             <div class="gantt-bar-progress" style="width: ${prog}%"></div>
                             ${barInner}
-                            <div class="resize-handle right" data-resize="right"></div>
+                            ${summary ? '' : '<div class="resize-handle right" data-resize="right"></div>'}
                         </div>
                     `;
                 }
@@ -3325,6 +3462,7 @@
                 bar.addEventListener('mousemove', moveTooltip);
                 bar.addEventListener('click', () => selectTask(parseInt(bar.dataset.id)));
                 bar.addEventListener('click', (e) => { if (!e.target.classList.contains('resize-handle')) showDetailPanel(parseInt(bar.dataset.id)); });
+                if (bar.classList.contains('summary-bar')) return; // dates calculées : pas de déplacement
                 bar.addEventListener('mousedown', (e) => {
                     if (e.target.classList.contains('resize-handle')) return;
                     startDrag(e, bar, 'move');
@@ -3693,6 +3831,17 @@
                     }
                 });
             });
+
+            if (hasChildren(task)) {
+                ['dp-dateDebut', 'dp-duree'].forEach(id => {
+                    const el = document.getElementById(id);
+                    if (el) { el.disabled = true; el.title = 'Tâche récapitulative : ses dates viennent de ses sous-tâches'; }
+                });
+                const note = document.createElement('div');
+                note.className = 'summary-note';
+                note.textContent = `Tâche récapitulative (${childrenIndex.get(task.id).length} sous-tâche${childrenIndex.get(task.id).length > 1 ? 's' : ''}) : ses dates vont du début de la première sous-tâche à la fin de la dernière. Modifiez les sous-tâches.`;
+                document.getElementById('dp-body').prepend(note);
+            }
 
             document.getElementById('detailPanel').classList.add('open');
 
@@ -4443,6 +4592,8 @@
             } catch(e) { tasks = []; }
 
             await loadSecondaryData();
+            buildHierarchyIndex();
+            loadCollapsedTasks();
             gristReady = true;
             sortTasks();
             updateFilterMenus();
@@ -4803,7 +4954,10 @@
                         { name: 'projet',        title: 'Opération (Ref)',              type: 'Ref',     optional: true  },
                         { name: 'assignees',     title: 'Responsables',                 type: 'RefList', optional: true  },
                         { name: 'dependDe',      title: 'Dépend de',                    type: 'RefList', optional: true  },
-                        { name: 'description',   title: 'Description',                  type: 'Text',    optional: true  }
+                        { name: 'description',   title: 'Description',                  type: 'Text',    optional: true  },
+                        { name: 'tacheParente',  title: 'Tâche parente (hiérarchie)',   type: 'Ref',     optional: true  },
+                        { name: 'ordre',         title: 'Ordre parmi les tâches de même parent', type: 'Numeric', optional: true },
+                        { name: 'couleur',       title: 'Couleur de la barre (#RRGGBB)', type: 'Any',    optional: true  }
                     ]
                 });
 
@@ -5298,7 +5452,7 @@
             const box = area.getBoundingClientRect();
             if (e.clientX - box.left >= area.clientLeft + area.clientWidth ||
                 e.clientY - box.top  >= area.clientTop  + area.clientHeight) return;
-            if (!compact && !panKeyHeld && e.target.closest('.gantt-bar')) return; // déplacer la tâche
+            if (!compact && !panKeyHeld && e.target.closest('.gantt-bar:not(.summary-bar)')) return; // déplacer la tâche
             if (panKeyHeld) e.stopPropagation(); // ne pas déplacer aussi la tâche
 
             const scroller = compact || document.getElementById('timelineBody');
