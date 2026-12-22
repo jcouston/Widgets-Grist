@@ -594,9 +594,12 @@
         .grid-row.group-row { background: var(--bg); border-bottom: 1px solid var(--border); }
 
         /* === GANTT BARS === */
-        .tree-toggle { display:inline-flex; width:16px; min-width:16px; justify-content:center; align-items:center;
-            cursor:pointer; color:var(--text-muted); font-size:0.7rem; user-select:none; }
-        .tree-toggle:hover { color:var(--primary); }
+        .tree-toggle { display:inline-flex; width:20px; min-width:20px; height:20px; justify-content:center; align-items:center;
+            cursor:pointer; color:var(--text-muted); user-select:none; border-radius:4px; }
+        .tree-toggle:hover { color:var(--primary); background:var(--primary-light); }
+        .tri { width:0; height:0; border-style:solid; }
+        .tri.down  { border-width:8px 6px 0 6px; border-color:currentColor transparent transparent transparent; }
+        .tri.right { border-width:6px 0 6px 8px; border-color:transparent transparent transparent currentColor; }
         .tree-toggle.tree-leaf { cursor:default; }
         .tree-num { color:var(--text-muted); font-weight:400; font-size:0.85em; margin-right:5px; }
         .task-row.summary-row .task-name { font-weight:700; }
@@ -617,6 +620,11 @@
         .summary-bar .sum-after { position:absolute; left:100%; margin-left:4px; top:-4px; font-size:0.65rem; white-space:nowrap; }
         .summary-bar .sum-date-end { font-size:0.6rem; font-weight:500; color:var(--text-muted); margin-right:6px; }
         .gantt-bar.summary-bar.selected { outline:2px solid var(--primary); outline-offset:3px; }
+        .gantt-bar.summary-bar.folded { height:22px; padding:0 12px; filter:none; color:white; font-weight:700;
+            border-radius:2px; box-shadow:0 1px 2px rgba(0,0,0,0.15); }
+        .gantt-milestone.rollup { z-index:16; }
+        .gantt-milestone.rollup .milestone-diamond { border:2px solid white; }
+        .rollup-band { position:absolute; height:6px; border:1px solid white; border-radius:2px; z-index:12; pointer-events:auto; }
         .gantt-bar {
             position: absolute;
             height: 22px;
@@ -1519,7 +1527,7 @@
         <button class="banner-btn" onclick="openConfigPanel()">Reconfigurer</button>
     </div>
 
-    <div style="position:fixed;bottom:10px;left:10px;z-index:3000;background:#b45309;color:#fff;padding:4px 10px;border-radius:4px;font-size:0.7rem;font-weight:700;pointer-events:none;">VERSION DE TEST - V53</div>
+    <div style="position:fixed;bottom:10px;left:10px;z-index:3000;background:#b45309;color:#fff;padding:4px 10px;border-radius:4px;font-size:0.7rem;font-weight:700;pointer-events:none;">VERSION DE TEST - V54</div>
     <div class="header-toggle-strip" id="headerToggleStrip">
         <div class="header-toggle-title">
             <strong>Gantt</strong>
@@ -1862,7 +1870,7 @@
         // ═══════════════════════════════════════════════════════════════════════
         // VERSION
         // ═══════════════════════════════════════════════════════════════════════
-        const WIDGET_VERSION = 'V53-test';
+        const WIDGET_VERSION = 'V54-test';
         console.log('[GANTT] ══ Widget version', WIDGET_VERSION, '══');
 
         // ═══════════════════════════════════════════════════════════════════════
@@ -1900,7 +1908,8 @@
                     // Hiérarchie (facultatif, V50)
                     tacheParente: 'tacheParente', // Ref → tâche parente (même table)
                     ordre:        'ordre',        // place parmi les tâches de même parent
-                    couleur:      'couleur'       // couleur de la barre (#RRGGBB), prioritaire sur la catégorie
+                    couleur:      'couleur',      // couleur de la barre (#RRGGBB), prioritaire sur la catégorie
+                    toujoursVisible: 'toujoursVisible' // Bool : sous-tâche montrée sur la barre de sa parente repliée
                 },
                 responsableProjet: {
                     nom:      'Prenom_Nom',  // Nom complet affiché
@@ -3100,7 +3109,7 @@
                     const tree = layoutMode === 'single' && hierarchyActive();
                     const depth = tree ? (row.depth || 0) : 0;
                     const toggle = !tree ? '' : row.summary
-                        ? `<span class="tree-toggle" data-toggle="${t.id}" title="${collapsedTasks.has(t.id) ? 'Déplier' : 'Replier'}">${collapsedTasks.has(t.id) ? '▸' : '▾'}</span>`
+                        ? `<span class="tree-toggle" data-toggle="${t.id}" title="${collapsedTasks.has(t.id) ? 'Déplier' : 'Replier'}"><span class="tri ${collapsedTasks.has(t.id) ? 'right' : 'down'}"></span></span>`
                         : '<span class="tree-toggle tree-leaf"></span>';
                     const nom = tree ? `<span class="tree-num">${row.num || ''}</span>${escapeHtml(titre)}` : escapeHtml(titreOrder);
                     html += `<div class="task-row${sel}${row.summary ? ' summary-row' : ''}" data-id="${t.id}" style="height:${ROW_H}px;box-sizing:border-box;${depth ? `padding-left:${depth * 16}px;` : ''}">
@@ -3443,6 +3452,15 @@
                     if (summary) {
                         const SUMMARY_TIP = 6; // demi-largeur de la pointe (px)
                         const c = barColor || '#555';
+                        if (layoutMode === 'single' && collapsedTasks.has(t.id)) {
+                            html += `
+                        <div class="gantt-bar summary-bar folded${sel}" style="left: ${left - SUMMARY_TIP}px; width: ${width + 2 * SUMMARY_TIP}px; top: ${top}px; background:${c}; --c:${c};"
+                             data-id="${t.id}" data-title="${titre}" data-start="${formatDate(taskStart)}" data-end="${formatDate(getEffectiveEnd(t))}" data-duree="${dureeJours}">
+                            ${barInner}
+                        </div>`;
+                            html += renderRollup(t, top, totalWidth);
+                            return;
+                        }
                         html += `
                         <div class="gantt-bar summary-bar${sel}" style="left: ${left - SUMMARY_TIP}px; width: ${width + 2 * SUMMARY_TIP}px; top: ${top + 7}px; background:${c}; --c:${c};"
                              data-id="${t.id}" data-title="${titre}" data-start="${formatDate(taskStart)}" data-end="${formatDate(getEffectiveEnd(t))}" data-duree="${dureeJours}">
@@ -3498,6 +3516,31 @@
                 m.addEventListener('click', () => selectTask(parseInt(m.dataset.id)));
                 m.addEventListener('click', () => showDetailPanel(parseInt(m.dataset.id)));
             });
+        }
+
+        // Sous-tâches marquées « visibles » dessinées sur la barre de leur parente repliée
+        // (équivalent de « Afficher sur la barre récapitulative » de MS Project)
+        function renderRollup(parent, top, totalWidth) {
+            if (!COL.toujoursVisible) return '';
+            const out = [];
+            const walk = (p) => (childrenIndex.get(p.id) || []).forEach(ch => {
+                if (ch[COL.toujoursVisible]) out.push(ch);
+                walk(ch);
+            });
+            walk(parent);
+            return out.map(ch => {
+                const st = getEffectiveStart(ch), en = getEffectiveEnd(ch);
+                if (!st || !en) return '';
+                const titreCh = escapeHtml(getTaskTitre(ch));
+                const col = getTaskCouleur(ch);
+                if (isJalon(ch)) {
+                    return `<div class="gantt-milestone rollup" style="left:${dateToX(st)}px; top:${top}px;" data-id="${ch.id}" title="${titreCh}">
+                                <div class="milestone-diamond" style="${col ? `background:${col};` : ''}"></div>
+                                <span class="milestone-label">${titreCh}</span></div>`;
+                }
+                const l = Math.max(dateToX(st), 0), w = Math.max(Math.min(dateToX(en), totalWidth) - l, 3);
+                return `<div class="rollup-band" style="left:${l}px; width:${w}px; top:${top + 16}px; ${col ? `background:${col};` : ''}" title="${titreCh}"></div>`;
+            }).join('');
         }
 
         function renderDependencies(taskList, start, allRows) {
@@ -3856,6 +3899,8 @@
                     const el = document.getElementById(id);
                     if (el) { el.disabled = true; el.title = 'Tâche récapitulative : ses dates viennent de ses sous-tâches'; }
                 });
+                // La catégorie de phase n'a pas de sens pour une tâche récapitulative
+                document.getElementById('dp-phase')?.closest('.field-group')?.remove();
                 const note = document.createElement('div');
                 note.className = 'summary-note';
                 note.textContent = `Tâche récapitulative (${childrenIndex.get(task.id).length} sous-tâche${childrenIndex.get(task.id).length > 1 ? 's' : ''}) : ses dates vont du début de la première sous-tâche à la fin de la dernière. Modifiez les sous-tâches.`;
@@ -4976,7 +5021,8 @@
                         { name: 'description',   title: 'Description',                  type: 'Text',    optional: true  },
                         { name: 'tacheParente',  title: 'Tâche parente (hiérarchie)',   type: 'Ref',     optional: true  },
                         { name: 'ordre',         title: 'Ordre parmi les tâches de même parent', type: 'Numeric', optional: true },
-                        { name: 'couleur',       title: 'Couleur de la barre (#RRGGBB)', type: 'Any',    optional: true  }
+                        { name: 'couleur',       title: 'Couleur de la barre (#RRGGBB)', type: 'Any',    optional: true  },
+                        { name: 'toujoursVisible', title: 'Visible sur la tâche parente repliée', type: 'Bool', optional: true }
                     ]
                 });
 
