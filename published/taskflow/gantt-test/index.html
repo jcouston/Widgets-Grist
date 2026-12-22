@@ -594,6 +594,25 @@
         .grid-row.group-row { background: var(--bg); border-bottom: 1px solid var(--border); }
 
         /* === GANTT BARS === */
+        .gantt-container { position: relative; }
+        .list-resizer { position:absolute; top:0; bottom:0; left:calc(var(--task-list-width) - 3px); width:6px;
+            cursor:col-resize; z-index:40; }
+        .list-resizer:hover, body.resizing-list .list-resizer { background:var(--primary); opacity:0.35; }
+        body.resizing-list, body.resizing-list * { cursor:col-resize !important; user-select:none !important; }
+        .tcols { display:flex; flex-shrink:0; gap:0; }
+        .tcol { font-size:0.66rem; color:var(--text); text-align:right; padding-left:6px; white-space:nowrap;
+            overflow:hidden; text-overflow:ellipsis; font-variant-numeric:tabular-nums; }
+        .tcols-head .tcol { color:var(--text-muted); font-weight:600; font-size:0.62rem; }
+        .task-row.summary-row .tcol { font-weight:700; }
+        .list-cols-btn-wrap { position:relative; }
+        .list-cols-btn { font-size:0.62rem; padding:0 6px; border:1px solid var(--border); border-radius:3px;
+            background:var(--card, #fff); cursor:pointer; color:var(--text-muted); font-weight:normal; }
+        .list-cols-btn:hover { border-color:var(--primary); color:var(--primary); }
+        .list-cols-menu { display:none; position:absolute; top:120%; left:0; z-index:60; background:var(--card-bg, #fff);
+            border:1px solid var(--border); border-radius:6px; padding:6px 10px; box-shadow:0 4px 12px rgba(0,0,0,0.12);
+            font-size:0.72rem; font-weight:normal; white-space:nowrap; }
+        .list-cols-menu.open { display:block; }
+        .list-cols-menu label { display:block; padding:2px 0; cursor:pointer; }
         .tree-toggle { display:inline-flex; width:20px; min-width:20px; height:20px; justify-content:center; align-items:center;
             cursor:pointer; color:var(--text-muted); user-select:none; border-radius:4px; }
         .tree-toggle:hover { color:var(--primary); background:var(--primary-light); }
@@ -1528,7 +1547,7 @@
         <button class="banner-btn" onclick="openConfigPanel()">Reconfigurer</button>
     </div>
 
-    <div style="position:fixed;bottom:10px;left:10px;z-index:3000;background:#b45309;color:#fff;padding:4px 10px;border-radius:4px;font-size:0.7rem;font-weight:700;pointer-events:none;">VERSION DE TEST - V54</div>
+    <div style="position:fixed;bottom:10px;left:10px;z-index:3000;background:#b45309;color:#fff;padding:4px 10px;border-radius:4px;font-size:0.7rem;font-weight:700;pointer-events:none;">VERSION DE TEST - V55</div>
     <div class="header-toggle-strip" id="headerToggleStrip">
         <div class="header-toggle-title">
             <strong>Gantt</strong>
@@ -1756,12 +1775,18 @@
     </div>
 
     <div class="gantt-container">
+        <div class="list-resizer" id="listResizer" title="Glisser pour élargir ou réduire la colonne des tâches"></div>
         <div class="gantt-header">
             <div class="task-list-header">
                 <span id="listHeaderLabel">Tâches</span>
                 <span id="sortInfo" style="font-size: 0.65rem; color: var(--text-muted); font-weight: normal;">Par date</span>
                 <span id="levelBtns" class="level-btns" style="display:none" title="Niveaux de tâches affichés">Niveaux
                     <button onclick="showLevels(1)">1</button><button onclick="showLevels(2)">2</button><button onclick="showLevels('all')">Tout</button></span>
+                <span class="list-cols-btn-wrap" id="listColsWrap" style="display:none">
+                    <button class="list-cols-btn" onclick="toggleListColsMenu(event)" title="Colonnes affichées">Colonnes ▾</button>
+                    <div class="list-cols-menu" id="listColsMenu"></div>
+                </span>
+                <span class="tcols tcols-head" id="listColsHead"></span>
             </div>
             <div class="timeline-header" id="timelineHeaderWrapper">
                 <div class="timeline-header-months" id="timelineMonths"></div>
@@ -1871,7 +1896,7 @@
         // ═══════════════════════════════════════════════════════════════════════
         // VERSION
         // ═══════════════════════════════════════════════════════════════════════
-        const WIDGET_VERSION = 'V54-test';
+        const WIDGET_VERSION = 'V55-test';
         console.log('[GANTT] ══ Widget version', WIDGET_VERSION, '══');
 
         // ═══════════════════════════════════════════════════════════════════════
@@ -1910,7 +1935,8 @@
                     tacheParente: 'tacheParente', // Ref → tâche parente (même table)
                     ordre:        'ordre',        // place parmi les tâches de même parent
                     couleur:      'couleur',      // couleur de la barre (#RRGGBB), prioritaire sur la catégorie
-                    toujoursVisible: 'toujoursVisible' // Bool : sous-tâche montrée sur la barre de sa parente repliée
+                    toujoursVisible: 'toujoursVisible', // Bool : sous-tâche montrée sur la barre de sa parente repliée
+                    retard:       'retard'        // retard au démarrage (jours), affiché en colonne
                 },
                 responsableProjet: {
                     nom:      'Prenom_Nom',  // Nom complet affiché
@@ -2022,6 +2048,110 @@
             saveCollapsedTasks();
             render();
         }
+        // ── Colonnes de la liste et largeur réglable (V55, vue Projet) ─────────────
+        const LIST_COLS = [
+            { key: 'debut',  label: 'Début',  w: 64 },
+            { key: 'fin',    label: 'Fin',    w: 64 },
+            { key: 'duree',  label: 'Durée',  w: 100 },
+            { key: 'retard', label: 'Retard', w: 48, needs: 'retard' }
+        ];
+        let listCols = { debut: false, fin: false, duree: false, retard: false };
+        let listWidth = 260;
+        function availableListCols() {
+            return LIST_COLS.filter(c => !c.needs || (COL[c.needs] && tasks.some(t => c.needs in t)));
+        }
+        function shownListCols() {
+            return layoutMode === 'single' ? availableListCols().filter(c => listCols[c.key]) : [];
+        }
+        function loadListPrefs() {
+            try {
+                const c = JSON.parse(localStorage.getItem(getScopedStorageKey('taskflow_gantt_list_cols')) || 'null');
+                if (c) listCols = { ...listCols, ...c };
+                const w = parseInt(localStorage.getItem(getScopedStorageKey('taskflow_gantt_list_width')));
+                if (w >= 180) listWidth = w;
+            } catch(e) {}
+            applyListWidth();
+        }
+        function saveListPrefs() {
+            try {
+                localStorage.setItem(getScopedStorageKey('taskflow_gantt_list_cols'), JSON.stringify(listCols));
+                localStorage.setItem(getScopedStorageKey('taskflow_gantt_list_width'), String(listWidth));
+            } catch(e) {}
+        }
+        function applyListWidth() {
+            // La largeur réglée ne s'applique qu'à la vue Projet ; la vue Compact garde la sienne
+            const w = layoutMode === 'single' ? listWidth : 260;
+            document.documentElement.style.setProperty('--task-list-width', w + 'px');
+            const rz = document.getElementById('listResizer');
+            if (rz) rz.style.display = layoutMode === 'single' ? '' : 'none';
+        }
+        function minListWidth() {
+            return 170 + shownListCols().reduce((a, c) => a + c.w, 0);
+        }
+        function toggleListColsMenu(e) {
+            e.stopPropagation();
+            const m = document.getElementById('listColsMenu');
+            m.innerHTML = availableListCols().map(c =>
+                `<label><input type="checkbox" data-col="${c.key}" ${listCols[c.key] ? 'checked' : ''}> ${c.label}</label>`).join('');
+            m.querySelectorAll('input').forEach(cb => cb.addEventListener('change', () => {
+                listCols[cb.dataset.col] = cb.checked;
+                if (cb.checked) listWidth = Math.max(listWidth, minListWidth());
+                saveListPrefs(); applyListWidth(); render();
+            }));
+            m.classList.toggle('open');
+        }
+        document.addEventListener('click', (e) => {
+            if (!e.target.closest('#listColsWrap')) document.getElementById('listColsMenu')?.classList.remove('open');
+        });
+        function listColsCells(t, row) {
+            const cols = shownListCols();
+            if (!cols.length) return '';
+            const st = getEffectiveStart(t), en = getDisplayEnd(t);
+            const sum = hasChildren(t);
+            const jours = sum && st && getEffectiveEnd(t) ? getDaysDiff(st, getEffectiveEnd(t)) : t[COL.duree];
+            const val = (k) => {
+                if (k === 'debut') return st ? formatDateBar(st) + '/' + String(st.getFullYear()).slice(2) : '';
+                if (k === 'fin') return en ? formatDateBar(en) + '/' + String(en.getFullYear()).slice(2) : '';
+                if (k === 'duree') return (jours || jours === 0) && st ? formatDureeTexteFromDate(jours, st) : '';
+                if (k === 'retard') { const v = Number(t[COL.retard]); return sum || !v ? '' : (v > 0 ? '+' : '') + v + ' j'; }
+                return '';
+            };
+            return `<div class="tcols">${cols.map(c => `<span class="tcol" style="width:${c.w}px" title="${escapeHtml(val(c.key))}">${escapeHtml(val(c.key))}</span>`).join('')}</div>`;
+        }
+        function renderListColsHead() {
+            const wrap = document.getElementById('listColsWrap');
+            if (wrap) wrap.style.display = layoutMode === 'single' ? '' : 'none';
+            const head = document.getElementById('listColsHead');
+            if (head) head.innerHTML = shownListCols().map(c => `<span class="tcol" style="width:${c.w}px">${c.label}</span>`).join('');
+        }
+        function initListResizer() {
+            const rz = document.getElementById('listResizer');
+            if (!rz) return;
+            rz.addEventListener('mousedown', (e) => {
+                e.preventDefault(); e.stopPropagation();
+                const x0 = e.clientX, w0 = listWidth;
+                const max = Math.max(300, (document.querySelector('.gantt-container')?.clientWidth || 1200) * 0.7);
+                document.body.classList.add('resizing-list');
+                const move = (ev) => {
+                    listWidth = Math.round(Math.min(max, Math.max(minListWidth(), w0 + ev.clientX - x0)));
+                    applyListWidth();
+                };
+                const up = () => {
+                    document.removeEventListener('mousemove', move);
+                    document.removeEventListener('mouseup', up);
+                    document.body.classList.remove('resizing-list');
+                    saveListPrefs();
+                    if (currentView === 'fit') fitViewToTasks();
+                    render();
+                };
+                document.addEventListener('mousemove', move);
+                document.addEventListener('mouseup', up);
+            });
+            rz.addEventListener('dblclick', () => { // double-clic : largeur adaptée aux colonnes affichées
+                listWidth = Math.max(260, minListWidth() + 90); applyListWidth(); saveListPrefs(); render();
+            });
+        }
+
         // Ajoute les tâches d'une opération dans l'ordre de la hiérarchie (parents puis sous-tâches)
         function pushTaskRows(list, rows) {
             if (!hierarchyActive()) { list.forEach(t => rows.push({ type: 'task', task: t, depth: 0 })); return; }
@@ -2945,6 +3075,7 @@
 
         function render() {
             buildHierarchyIndex();
+            applyListWidth();
             updatePeriodLabel();
             if (layoutMode === 'compact') {
                 renderCompact();
@@ -3119,8 +3250,9 @@
                         <div class="task-info">
                             <div class="task-name">${jalon ? '<span class="milestone-icon">◆</span> ' : ''}${nom}</div>
                             ${projetNom ? `<div class="task-projet">${escapeHtml(projetNom)}</div>` : ''}
-                            <div class="task-dates">${formatDateShort(tStart)} → ${formatDateShort(tEnd)}</div>
+                            ${shownListCols().some(c => c.key === 'debut' || c.key === 'fin') ? '' : `<div class="task-dates">${formatDateShort(tStart)} → ${formatDateShort(tEnd)}</div>`}
                         </div>
+                        ${listColsCells(t, row)}
 
                     </div>`;
                 }
@@ -3132,6 +3264,7 @@
             list.querySelectorAll('.tree-toggle[data-toggle]').forEach(el => {
                 el.addEventListener('click', (e) => { e.stopPropagation(); toggleCollapse(parseInt(el.dataset.toggle)); });
             });
+            renderListColsHead();
             const lv = document.getElementById('levelBtns');
             if (lv) lv.style.display = (layoutMode === 'single' && hierarchyActive()) ? '' : 'none';
 
@@ -4659,6 +4792,7 @@
             await loadSecondaryData();
             buildHierarchyIndex();
             loadCollapsedTasks();
+            loadListPrefs();
             gristReady = true;
             sortTasks();
             updateFilterMenus();
@@ -5023,7 +5157,8 @@
                         { name: 'tacheParente',  title: 'Tâche parente (hiérarchie)',   type: 'Ref',     optional: true  },
                         { name: 'ordre',         title: 'Ordre parmi les tâches de même parent', type: 'Numeric', optional: true },
                         { name: 'couleur',       title: 'Couleur de la barre (#RRGGBB)', type: 'Any',    optional: true  },
-                        { name: 'toujoursVisible', title: 'Visible sur la tâche parente repliée', type: 'Bool', optional: true }
+                        { name: 'toujoursVisible', title: 'Visible sur la tâche parente repliée', type: 'Bool', optional: true },
+                        { name: 'retard',        title: 'Retard au démarrage (jours)',  type: 'Numeric', optional: true }
                     ]
                 });
 
@@ -5640,6 +5775,7 @@
         }
 
         function initWheelScroll() {
+            initListResizer();
             // Maj + molette (ou glissement horizontal) : déplacer dans le temps, où que soit la souris
             document.addEventListener('wheel', (e) => {
                 if (!e.target.closest('#compactView, #timelineBody, #taskList, #timelineHeaderWrapper')) return;
