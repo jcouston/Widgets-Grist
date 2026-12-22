@@ -604,11 +604,12 @@
             overflow:hidden; text-overflow:ellipsis; font-variant-numeric:tabular-nums; }
         .tcols-head .tcol { color:var(--text-muted); font-weight:600; font-size:0.62rem; }
         .task-row.summary-row .tcol { font-weight:700; }
-        .list-cols-btn-wrap { position:relative; }
+        .list-cols-btn-wrap { position:relative; white-space:nowrap; }
+        .task-list-header { gap:6px; white-space:nowrap; }
         .list-cols-btn { font-size:0.62rem; padding:0 6px; border:1px solid var(--border); border-radius:3px;
             background:var(--card, #fff); cursor:pointer; color:var(--text-muted); font-weight:normal; }
         .list-cols-btn:hover { border-color:var(--primary); color:var(--primary); }
-        .list-cols-menu { display:none; position:absolute; top:120%; left:0; z-index:60; background:var(--card-bg, #fff);
+        .list-cols-menu { display:none; position:fixed; z-index:3500; background:var(--card-bg, #fff);
             border:1px solid var(--border); border-radius:6px; padding:6px 10px; box-shadow:0 4px 12px rgba(0,0,0,0.12);
             font-size:0.72rem; font-weight:normal; white-space:nowrap; }
         .list-cols-menu.open { display:block; }
@@ -2097,10 +2098,14 @@
                 if (cb.checked) listWidth = Math.max(listWidth, minListWidth());
                 saveListPrefs(); applyListWidth(); render();
             }));
+            // Menu placé par-dessus tout (l'en-tête de la liste coupe ce qui dépasse)
+            if (m.parentElement !== document.body) document.body.appendChild(m);
+            const b = e.currentTarget.getBoundingClientRect();
+            m.style.left = b.left + 'px'; m.style.top = (b.bottom + 4) + 'px';
             m.classList.toggle('open');
         }
         document.addEventListener('click', (e) => {
-            if (!e.target.closest('#listColsWrap')) document.getElementById('listColsMenu')?.classList.remove('open');
+            if (!e.target.closest('#listColsWrap, #listColsMenu')) document.getElementById('listColsMenu')?.classList.remove('open');
         });
         function listColsCells(t, row) {
             const cols = shownListCols();
@@ -3264,6 +3269,8 @@
                 el.addEventListener('click', (e) => { e.stopPropagation(); toggleCollapse(parseInt(el.dataset.toggle)); });
             });
             renderListColsHead();
+            const si = document.getElementById('sortInfo');
+            if (si) si.style.display = (layoutMode === 'single' && hierarchyActive()) ? 'none' : '';
             const lv = document.getElementById('levelBtns');
             if (lv) lv.style.display = (layoutMode === 'single' && hierarchyActive()) ? '' : 'none';
 
