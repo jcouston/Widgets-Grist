@@ -605,7 +605,9 @@
         .tcols-head .tcol { color:var(--text-muted); font-weight:600; font-size:0.62rem; }
         .task-row.summary-row .tcol { font-weight:700; }
         .list-cols-btn-wrap { position:relative; white-space:nowrap; }
-        .task-list-header { gap:6px; white-space:nowrap; }
+        .task-list-header { gap:2px 6px; white-space:nowrap; flex-wrap:wrap; align-content:center; justify-content:flex-start !important; }
+        .tcols-head { width:100%; justify-content:flex-end; }
+        .tcols-head:empty { display:none; }
         .list-cols-btn { font-size:0.62rem; padding:0 6px; border:1px solid var(--border); border-radius:3px;
             background:var(--card, #fff); cursor:pointer; color:var(--text-muted); font-weight:normal; }
         .list-cols-btn:hover { border-color:var(--primary); color:var(--primary); }
@@ -2053,7 +2055,7 @@
         const LIST_COLS = [
             { key: 'debut',  label: 'Début',  w: 64 },
             { key: 'fin',    label: 'Fin',    w: 64 },
-            { key: 'duree',  label: 'Durée',  w: 100 },
+            { key: 'duree',  label: 'Durée',  w: 112 },
             { key: 'retard', label: 'Retard', w: 48, needs: 'retard' }
         ];
         let listCols = { debut: false, fin: false, duree: false, retard: false };
@@ -2087,7 +2089,7 @@
             if (rz) rz.style.display = layoutMode === 'single' ? '' : 'none';
         }
         function minListWidth() {
-            return 170 + shownListCols().reduce((a, c) => a + c.w, 0);
+            return 230 + shownListCols().reduce((a, c) => a + c.w, 0);
         }
         function toggleListColsMenu(e) {
             e.stopPropagation();
