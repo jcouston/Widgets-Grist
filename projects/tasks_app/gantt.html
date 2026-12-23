@@ -603,6 +603,20 @@
         .tcol { font-size:0.66rem; color:var(--text); text-align:right; padding-left:6px; white-space:nowrap;
             overflow:hidden; text-overflow:ellipsis; font-variant-numeric:tabular-nums; }
         .task-show-chk { margin:0 2px 0 0; cursor:pointer; flex-shrink:0; }
+        .task-row { position:relative; }
+        .row-add { position:absolute; left:1px; top:50%; transform:translateY(-50%); width:16px; height:16px; line-height:15px;
+            text-align:center; border-radius:50%; background:var(--primary); color:white; font-weight:700; font-size:0.8rem;
+            cursor:pointer; opacity:0; transition:opacity .12s; z-index:5; }
+        .task-row:hover .row-add { opacity:0.85; }
+        .row-add:hover { opacity:1 !important; transform:translateY(-50%) scale(1.15); }
+        .insert-menu { display:none; position:fixed; z-index:3600; background:var(--card-bg, #fff); border:1px solid var(--border);
+            border-radius:6px; box-shadow:0 6px 18px rgba(0,0,0,0.15); padding:4px 0; font-size:0.75rem; min-width:210px; }
+        .insert-menu.open { display:block; }
+        .insert-menu div { padding:6px 12px; cursor:pointer; white-space:nowrap; }
+        .insert-menu div:hover { background:var(--primary-light); color:var(--primary); }
+        .draft-row { display:flex; align-items:center; background:#fffbeb; }
+        .draft-input { flex:1; margin-right:12px; font-size:0.78rem; padding:5px 8px; border:1.5px solid var(--primary);
+            border-radius:5px; font-family:inherit; }
         .task-row.task-masked { opacity:0.45; }
         .task-row.task-masked .task-name { text-decoration:line-through; }
         .gantt-bar.task-masked, .gantt-milestone.task-masked { opacity:0.25; }
@@ -1911,7 +1925,7 @@
         // ═══════════════════════════════════════════════════════════════════════
         // VERSION
         // ═══════════════════════════════════════════════════════════════════════
-        const WIDGET_VERSION = 'V60';
+        const WIDGET_VERSION = 'V61';
         console.log('[GANTT] ══ Widget version', WIDGET_VERSION, '══');
 
         // ═══════════════════════════════════════════════════════════════════════
@@ -1951,7 +1965,8 @@
                     ordre:        'ordre',        // place parmi les tâches de même parent
                     couleur:      'couleur',      // couleur de la barre (#RRGGBB), prioritaire sur la catégorie
                     toujoursVisible: 'toujoursVisible', // Bool : sous-tâche montrée sur la barre de sa parente repliée
-                    retard:       'retard'        // retard au démarrage (jours), affiché en colonne
+                    retard:       'retard',       // retard au démarrage (jours), affiché en colonne
+                    groupe:       'groupe'        // ex. famille saisie : recopiée sur une tâche insérée au même niveau
                 },
                 responsableProjet: {
                     nom:      'Prenom_Nom',  // Nom complet affiché
@@ -2328,11 +2343,95 @@
             if (a) a.style.display = on && n ? '' : 'none';
         }
 
+        // ── Insertion d'une tâche à un endroit précis (V61, vue Projet) ─────────────
+        // Comme « Insérer une tâche » de MS Project : au-dessus, en dessous ou en sous-tâche
+        // de la ligne choisie. Nom saisi dans la ligne, puis durée saisie tout de suite.
+        let pendingInsert = null; // { refId, where: 'above' | 'below' | 'child' }
+        function openInsertMenu(refId, x, y) {
+            let m = document.getElementById('insertMenu');
+            if (!m) {
+                m = document.createElement('div'); m.id = 'insertMenu'; m.className = 'insert-menu';
+                document.body.appendChild(m);
+                document.addEventListener('click', (e) => { if (!e.target.closest('#insertMenu')) m.classList.remove('open'); });
+            }
+            const can = hierarchyActive() || !!(COL.tacheParente && tasks.some(t => COL.tacheParente in t));
+            m.innerHTML = `<div data-w="above">↑ Insérer une tâche au-dessus</div><div data-w="below">↓ Insérer une tâche en dessous</div>`
+                + (can ? `<div data-w="child">↳ Ajouter une sous-tâche</div>` : '');
+            m.querySelectorAll('[data-w]').forEach(it => it.addEventListener('click', (e) => {
+                e.stopPropagation(); m.classList.remove('open');
+                pendingInsert = { refId, where: it.dataset.w };
+                if (it.dataset.w === 'child' && collapsedTasks.has(refId)) { collapsedTasks.delete(refId); saveCollapsedTasks(); }
+                render();
+            }));
+            m.style.left = Math.min(x, window.innerWidth - 230) + 'px';
+            m.style.top = Math.min(y, window.innerHeight - 110) + 'px';
+            m.classList.add('open');
+        }
+        async function createInsertedTask(nom) {
+            const pi = pendingInsert;
+            const ref = tasks.find(t => t.id === pi.refId);
+            if (!ref) { pendingInsert = null; render(); return; }
+            const parentId = pi.where === 'child' ? ref.id : getParentId(ref);
+            const hasOrdre = COL.ordre && tasks.some(t => COL.ordre in t);
+            const record = { [COL.titreAdapte]: nom, [COL.duree]: 1 }; // 1 jour si la durée n'est pas saisie
+            const pid = ref[COL.projet];
+            if (pid) record[COL.projet] = typeof pid === 'object' ? pid : pid;
+            if (COL.tacheParente && parentId) record[COL.tacheParente] = parentId;
+            // Groupe (ex. famille) recopié pour une tâche insérée au même niveau que la référence
+            if (pi.where !== 'child' && COL.groupe && (COL.groupe in ref) && ref[COL.groupe]) record[COL.groupe] = ref[COL.groupe];
+            // Début : après la tâche de référence (ou au début de la parente pour une sous-tâche), sans lien
+            const d0 = pi.where === 'child' ? getEffectiveStart(ref) : (pi.where === 'above' ? getEffectiveStart(ref) : getEffectiveEnd(ref));
+            if (d0) record[COL.dateDebut] = dateToGrist(d0);
+            const actions = [];
+            if (hasOrdre) {
+                // Renuméroter les tâches de même parent dans l'ordre affiché, avec la nouvelle à sa place
+                const sibs = tasks.filter(t => (getParentId(t) || null) === (parentId || null) && String(t[COL.projet]) === String(pid));
+                const order = new Map(tasks.map((t, i) => [t.id, i]));
+                sibs.sort((a, b) => {
+                    const oa = getTaskOrdre(a), ob = getTaskOrdre(b);
+                    if (oa !== ob) return oa === Infinity ? 1 : ob === Infinity ? -1 : oa - ob;
+                    return order.get(a.id) - order.get(b.id);
+                });
+                let pos = sibs.length; // sous-tâche : à la fin
+                if (pi.where !== 'child') { const k = sibs.findIndex(t => t.id === ref.id); pos = pi.where === 'above' ? k : k + 1; }
+                const ids = [], vals = [];
+                sibs.forEach((t, i) => { const v = i < pos ? i + 1 : i + 2; if (t[COL.ordre] !== v) { ids.push(t.id); vals.push(v); } });
+                record[COL.ordre] = pos + 1;
+                if (ids.length) actions.push(['BulkUpdateRecord', TABLE.tasks, ids, { [COL.ordre]: vals }]);
+            }
+            actions.unshift(['AddRecord', TABLE.tasks, null, record]);
+            try {
+                const res = await grist.docApi.applyUserActions(actions);
+                const newId = res?.retValues?.[0];
+                pendingInsert = null;
+                await loadAllData();
+                showToast('Tâche créée : saisissez sa durée', 'success');
+                if (newId) focusNewTaskDuration(newId);
+            } catch(e) {
+                showToast('Création refusée : ' + (e.message || e), 'error', 6000);
+                pendingInsert = null; render();
+            }
+        }
+        // Durée à saisir tout de suite : dans la colonne Durée si elle est affichée, sinon dans le panneau
+        function focusNewTaskDuration(id) {
+            const cell = document.querySelector(`.tcol[data-edit="duree"][data-id="${id}"]`);
+            if (cell) { startCellEdit(cell); const inp = cell.querySelector('input'); if (inp) { inp.value = ''; inp.focus(); } return; }
+            showDetailPanel(id);
+            setTimeout(() => { const d = document.getElementById('dp-duree'); if (d) { d.focus(); d.select(); } }, 50);
+        }
+
         // Ajoute les tâches d'une opération dans l'ordre de la hiérarchie (parents puis sous-tâches)
         function pushTaskRows(list, rows) {
             const masked = (t) => layoutMode === 'single' && isHiddenByUser(t);
             if (!taskSelectMode) list = list.filter(t => !masked(t));
-            if (!hierarchyActive()) { list.forEach(t => rows.push({ type: 'task', task: t, depth: 0, masked: masked(t) })); return; }
+            if (!hierarchyActive()) {
+                list.forEach(t => {
+                    if (pendingInsert && pendingInsert.refId === t.id && pendingInsert.where === 'above') rows.push({ type: 'draft', depth: 0 });
+                    rows.push({ type: 'task', task: t, depth: 0, masked: masked(t) });
+                    if (pendingInsert && pendingInsert.refId === t.id && pendingInsert.where !== 'above') rows.push({ type: 'draft', depth: pendingInsert.where === 'child' ? 1 : 0 });
+                });
+                return;
+            }
             const inList = new Set(list.map(t => t.id));
             const pos = new Map(list.map((t, i) => [t.id, i])); // ordre du tri choisi (date par défaut)
             const kids = new Map(), roots = [];
@@ -2346,12 +2445,17 @@
                 if (oa !== ob) return oa === Infinity ? 1 : ob === Infinity ? -1 : oa - ob;
                 return pos.get(a.id) - pos.get(b.id);
             };
+            const pi = pendingInsert;
+            const draft = (depth) => rows.push({ type: 'draft', depth });
             const walk = (arr, depth, prefix) => {
                 arr.sort(cmp).forEach((t, i) => {
                     const num = prefix ? prefix + '.' + (i + 1) : String(i + 1);
                     const ch = kids.get(t.id) || [];
+                    if (pi && pi.refId === t.id && pi.where === 'above') draft(depth);
                     rows.push({ type: 'task', task: t, depth, num, summary: hasChildren(t), masked: masked(t) });
                     if (ch.length && !collapsedTasks.has(t.id) && depth < 20) walk(ch, depth + 1, num);
+                    if (pi && pi.refId === t.id && pi.where === 'child') draft(depth + 1);
+                    if (pi && pi.refId === t.id && pi.where === 'below') draft(depth);
                 });
             };
             walk(roots, 0, '');
@@ -3400,7 +3504,10 @@
             let html = '';
             const ROW_H = 44; // doit correspondre à --row-height CSS
             rows.forEach(row => {
-                if (row.type === 'header') {
+                if (row.type === 'draft') {
+                    html += `<div class="task-row draft-row" style="height:${ROW_H}px;box-sizing:border-box;padding-left:${12 + (row.depth || 0) * 16 + 20}px;">
+                        <input class="draft-input" id="draftInput" placeholder="Nom de la nouvelle tâche — Entrée pour créer, Échap pour annuler"></div>`;
+                } else if (row.type === 'header') {
                     html += `<div class="group-header" style="height:${ROW_H}px;box-sizing:border-box;
                         padding:0 12px;display:flex;align-items:center;
                         font-size:0.68rem;font-weight:700;text-transform:uppercase;
@@ -3427,7 +3534,7 @@
                     const chk = (layoutMode === 'single' && taskSelectMode)
                         ? `<input type="checkbox" class="task-show-chk" data-show="${t.id}" ${hiddenTasks.has(t.id) ? '' : 'checked'} ${!hiddenTasks.has(t.id) && row.masked ? 'disabled title="Masquée avec sa tâche parente"' : 'title="Afficher cette tâche"'}>` : '';
                     html += `<div class="task-row${sel}${row.summary ? ' summary-row' : ''}${row.masked ? ' task-masked' : ''}" data-id="${t.id}" style="height:${ROW_H}px;box-sizing:border-box;${depth ? `padding-left:${depth * 16}px;` : ''}">
-                        ${chk}${drag}${toggle}
+                        ${layoutMode === 'single' ? `<span class="row-add" data-add="${t.id}" title="Insérer une tâche ici">+</span>` : ''}${chk}${drag}${toggle}
                         <div class="task-priority-bar p${p}"></div>
                         <div class="task-info">
                             <div class="task-name">${jalon ? '<span class="milestone-icon">◆</span> ' : ''}${nom}</div>
@@ -3441,6 +3548,30 @@
             });
 
             list.innerHTML = html;
+
+            // Insertion d'une tâche : bouton + au survol ou clic droit sur la ligne
+            list.querySelectorAll('.row-add').forEach(el => {
+                el.addEventListener('click', (e) => { e.stopPropagation(); openInsertMenu(parseInt(el.dataset.add), e.clientX, e.clientY); });
+            });
+            if (layoutMode === 'single') list.querySelectorAll('.task-row[data-id]').forEach(rw => {
+                rw.addEventListener('contextmenu', (e) => { e.preventDefault(); openInsertMenu(parseInt(rw.dataset.id), e.clientX, e.clientY); });
+            });
+            const di = document.getElementById('draftInput');
+            if (di) {
+                di.focus();
+                let busy = false;
+                di.addEventListener('keydown', async (e) => {
+                    if (e.key === 'Escape') { pendingInsert = null; render(); }
+                    else if (e.key === 'Enter' && !busy) {
+                        e.preventDefault();
+                        const nom = di.value.trim();
+                        if (!nom) { showToast('Saisissez un nom', 'warning'); return; }
+                        busy = true; di.disabled = true;
+                        await createInsertedTask(nom);
+                    }
+                });
+                di.addEventListener('blur', () => { if (!busy && !di.value.trim()) setTimeout(() => { if (pendingInsert && !busy) { pendingInsert = null; render(); } }, 150); });
+            }
 
             // Cocher / décocher les tâches affichées
             list.querySelectorAll('.task-show-chk').forEach(cb => {
@@ -3469,7 +3600,7 @@
             if (lv) lv.style.display = (layoutMode === 'single' && hierarchyActive()) ? '' : 'none';
 
             // Click handlers
-            list.querySelectorAll('.task-row').forEach(row => {
+            list.querySelectorAll('.task-row:not(.draft-row)').forEach(row => {
                 row.addEventListener('click', () => {
                     selectTask(parseInt(row.dataset.id));
                     showDetailPanel(parseInt(row.dataset.id));
@@ -5360,7 +5491,8 @@
                         { name: 'ordre',         title: 'Ordre parmi les tâches de même parent', type: 'Numeric,Int', optional: true },
                         { name: 'couleur',       title: 'Couleur de la barre (#RRGGBB)', type: 'Any',    optional: true  },
                         { name: 'toujoursVisible', title: 'Visible sur la tâche parente repliée', type: 'Bool', optional: true },
-                        { name: 'retard',        title: 'Retard au démarrage (jours)',  type: 'Numeric,Int', optional: true }
+                        { name: 'retard',        title: 'Retard au démarrage (jours)',  type: 'Numeric,Int', optional: true },
+                        { name: 'groupe',        title: 'Groupe recopié à l\'insertion (ex. famille)', type: 'Any', optional: true }
                     ]
                 });
 
@@ -5831,7 +5963,11 @@
 
 
         document.addEventListener('keydown', (e) => {
-            if (e.key === 'Escape') closeModal();
+            if (e.key === 'Escape') {
+                document.getElementById('insertMenu')?.classList.remove('open');
+                document.getElementById('listColsMenu')?.classList.remove('open');
+                if (document.getElementById('createModal')?.classList.contains('open')) closeCreateModal();
+            }
         });
 
         // ═══════════════════════════════════════════════════════════════════════
