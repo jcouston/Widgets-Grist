@@ -2186,12 +2186,14 @@
             const initial = input.value;
             cell.textContent = '';
             cell.appendChild(input);
+            activeCellEditor = true;
             input.focus();
             if (input.select) input.select();
             let done = false;
             const finish = async (save) => {
                 if (done) return; done = true;
-                if (!save || input.value === initial) { render(); return; }
+                activeCellEditor = false; renderQueued = false;
+                if (!save || input.value === initial || !input.value.trim()) { render(); return; }
                 const updates = cellUpdates(t, key, input.value);
                 if (!updates) { showToast('Valeur non reconnue', 'warning'); render(); return; }
                 try {
@@ -2415,7 +2417,12 @@
         // Durée à saisir tout de suite : dans la colonne Durée si elle est affichée, sinon dans le panneau
         function focusNewTaskDuration(id) {
             const cell = document.querySelector(`.tcol[data-edit="duree"][data-id="${id}"]`);
-            if (cell) { startCellEdit(cell); const inp = cell.querySelector('input'); if (inp) { inp.value = ''; inp.focus(); } return; }
+            if (cell) {
+                startCellEdit(cell);
+                const inp = cell.querySelector('input');
+                if (inp) { inp.value = ''; inp.placeholder = 'durée (ex : 3m)'; inp.focus(); } // vide : la tâche garde 1 jour
+                return;
+            }
             showDetailPanel(id);
             setTimeout(() => { const d = document.getElementById('dp-duree'); if (d) { d.focus(); d.select(); } }, 50);
         }
@@ -3355,7 +3362,9 @@
             document.body.classList.toggle('top-controls-collapsed', collapsed);
         }
 
+        let activeCellEditor = false, renderQueued = false;
         function render() {
+            if (activeCellEditor) { renderQueued = true; return; } // saisie en cours dans une cellule
             buildHierarchyIndex();
             applyListWidth();
             updatePeriodLabel();
