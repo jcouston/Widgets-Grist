@@ -1597,7 +1597,7 @@
         <button class="banner-btn" onclick="openConfigPanel()">Reconfigurer</button>
     </div>
 
-    <div style="position:fixed;bottom:10px;left:10px;z-index:3000;background:#b45309;color:#fff;padding:4px 10px;border-radius:4px;font-size:0.7rem;font-weight:700;pointer-events:none;">VERSION DE TEST - V66</div>
+    <div style="position:fixed;bottom:10px;left:10px;z-index:3000;background:#b45309;color:#fff;padding:4px 10px;border-radius:4px;font-size:0.7rem;font-weight:700;pointer-events:none;">VERSION DE TEST - V67</div>
     <div class="header-toggle-strip" id="headerToggleStrip">
         <div class="header-toggle-title">
             <strong>Gantt</strong>
@@ -1955,7 +1955,7 @@
         // ═══════════════════════════════════════════════════════════════════════
         // VERSION
         // ═══════════════════════════════════════════════════════════════════════
-        const WIDGET_VERSION = 'V66-test';
+        const WIDGET_VERSION = 'V67-test';
         console.log('[GANTT] ══ Widget version', WIDGET_VERSION, '══');
 
         // ═══════════════════════════════════════════════════════════════════════
@@ -2149,24 +2149,27 @@
   .pbar button { font-size:13px; padding:5px 12px; border-radius:5px; border:0; cursor:pointer; background:#4f46e5; color:white; font-weight:600; }
   .pbar button.sec { background:#374151; }
   .pbar label { display:flex; gap:5px; align-items:center; cursor:pointer; }
-  #sheet { background:white; margin:16px auto; box-shadow:0 2px 10px rgba(0,0,0,0.2); box-sizing:border-box; padding:10mm; }
+  #sheet { background:white; margin:16px auto; box-shadow:0 2px 10px rgba(0,0,0,0.2); box-sizing:border-box; padding:10mm; position:relative; overflow:hidden; }
+  .pbreak { position:absolute; left:0; right:0; height:0; border-top:2px dashed #ef4444; z-index:40; }
+  .pbreak span { position:absolute; right:4px; top:-16px; font-size:10px; color:#ef4444; background:white; padding:0 3px; }
   .phead { display:flex; justify-content:space-between; align-items:flex-end; border-bottom:2px solid #111827; padding-bottom:4px; margin-bottom:8px; }
   .phead h1 { font-size:18px; margin:0; }
   .phead .meta { font-size:11px; color:#4b5563; text-align:right; }
   .plegend { display:flex; flex-wrap:wrap; gap:4px 14px; margin-top:8px; font-size:11px; }
   .plegend span i { display:inline-block; width:12px; height:12px; border-radius:2px; margin-right:4px; vertical-align:-2px; }
-  #zoomBox { transform-origin:0 0; }
+  #zoomBox { width:max-content; }
   .gantt-container, .gantt-body, .task-list, .timeline-body, .timeline-header, .gantt-header { overflow:visible !important; height:auto !important; max-height:none !important; }
   .gantt-container { width:max-content !important; border:1px solid #d1d5db; }
   .gantt-body { display:flex !important; }
   .task-row:hover, .grid-row:hover { background:inherit !important; }
   * { -webkit-print-color-adjust:exact !important; print-color-adjust:exact !important; }
-  @media print { body { background:white; } .pbar { display:none; } #sheet { margin:0; box-shadow:none; padding:0; width:auto !important; } }
+  @media print { html, body { background:white !important; } .pbar, .pbreak { display:none !important; } #sheet { margin:0; box-shadow:none; padding:0; width:auto !important; height:auto !important; overflow:visible; } }
 </style><style id="pagecss"></style></head><body>
 <div class="pbar">
   <b>Aperçu avant impression</b>
   <label>Format <select id="fmt"><option value="A4 landscape">A4 paysage</option><option value="A4 portrait">A4 portrait</option><option value="A3 landscape">A3 paysage</option><option value="A3 portrait">A3 portrait</option></select></label>
-  <label><input type="checkbox" id="fit" checked> Ajuster à la largeur de la page</label>
+  <label>Échelle <select id="fit"><option value="w">Largeur de la page</option><option value="p">Tout sur une page</option><option value="1">Taille réelle (100 %)</option></select></label>
+  <span id="pinfo" style="opacity:0.8"></span>
   <label><input type="checkbox" id="leg" ${legend.length ? 'checked' : 'disabled'}> Légende</label>
   <label>Titre <input type="text" id="ttl" value="${escapeHtml(titre)}" size="34"></label>
   <button id="bprint">Imprimer / PDF</button><button class="sec" id="bpng">Image PNG</button>
@@ -2178,18 +2181,34 @@
 </div>
 <script>
   const MM = 96 / 25.4, SIZES = { A4: [297, 210], A3: [420, 297] };
+  // L'aperçu reproduit les pages réelles : feuille aux dimensions du format choisi (marges 10 mm),
+  // traits rouges aux sauts de page, nombre de pages affiché
   function apply() {
     const [f, o] = document.getElementById('fmt').value.split(' ');
     const [L, S] = SIZES[f]; const w = o === 'landscape' ? L : S, h = o === 'landscape' ? S : L;
     document.getElementById('pagecss').textContent = '@page { size: ' + f + ' ' + o + '; margin: 10mm; }';
-    const sheet = document.getElementById('sheet'); sheet.style.width = (w * MM) + 'px';
-    const box = document.getElementById('zoomBox'), wrap = document.getElementById('zoomWrap');
-    box.style.transform = 'none';
-    const avail = (w - 20) * MM, cw = box.scrollWidth, ch = box.scrollHeight;
-    const k = document.getElementById('fit').checked ? Math.min(1, avail / cw) : 1;
-    box.style.transform = 'scale(' + k + ')';
-    wrap.style.width = (cw * k) + 'px'; wrap.style.height = (ch * k) + 'px';
+    const sheet = document.getElementById('sheet'); sheet.style.width = (w * MM) + 'px'; sheet.style.height = 'auto';
+    document.querySelectorAll('.pbreak').forEach(e => e.remove());
     document.getElementById('legend').style.display = document.getElementById('leg').checked ? '' : 'none';
+    const box = document.getElementById('zoomBox'), wrap = document.getElementById('zoomWrap');
+    box.style.zoom = 1;
+    const availW = (w - 20) * MM, availH = (h - 20) * MM;
+    const cw = box.scrollWidth, ch = box.scrollHeight;
+    const other = sheet.scrollHeight - ch - 20 * MM; // en-tête, légende
+    const mode = document.getElementById('fit').value;
+    let k = 1;
+    if (mode === 'w') k = Math.min(1, availW / cw);
+    if (mode === 'p') k = Math.min(1, availW / cw, (availH - other - 12) / ch);
+    box.style.zoom = k;
+    const contentH = sheet.scrollHeight - 20 * MM;
+    const pages = Math.max(1, Math.ceil((contentH - 10) / availH)); // petite tolérance d'arrondi
+    sheet.style.height = (pages * h * MM) + 'px';
+    for (let i = 1; i < pages; i++) {
+      const b = document.createElement('div'); b.className = 'pbreak'; b.style.top = (i * h * MM) + 'px';
+      b.innerHTML = '<span>page ' + (i + 1) + '</span>'; sheet.appendChild(b);
+    }
+    const cut = mode === '1' && cw * k > availW + 1;
+    document.getElementById('pinfo').textContent = '→ ' + pages + ' page' + (pages > 1 ? 's' : '') + ' ' + f + (cut ? ' (coupé à droite : choisir une autre échelle)' : '') + ' · ' + Math.round(k * 100) + ' %';
     document.getElementById('h1').textContent = document.getElementById('ttl').value;
     document.title = document.getElementById('ttl').value + ' - planning';
   }
