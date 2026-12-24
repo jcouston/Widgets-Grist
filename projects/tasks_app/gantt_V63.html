@@ -2162,7 +2162,7 @@
         function listColsCells(t, row) {
             const cols = shownListCols();
             if (!cols.length) return '';
-            const st = getEffectiveStart(t), en = getDisplayEnd(t);
+            const st = getEffectiveStart(t), en = isJalon(t) ? st : getDisplayEnd(t);
             const sum = hasChildren(t);
             const jours = sum && st && getEffectiveEnd(t) ? getDaysDiff(st, getEffectiveEnd(t)) : t[COL.duree];
             const val = (k) => {
