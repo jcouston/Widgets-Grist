@@ -621,6 +621,14 @@
         .btn.danger:hover { background:#fef2f2; }
         .modal-footer .btn.danger { background:#dc2626; color:white; border-color:#dc2626; }
         .pred-other-op { color:#b45309; }
+        .xop-mark { color:#d97706; font-weight:700; margin-left:5px; cursor:help; }
+        .xop-stub { position:absolute; height:0; border-top:2px dashed #d97706; z-index:14; cursor:help; }
+        .xop-stub::after { content:''; position:absolute; top:-6px; border-top:5px solid transparent; border-bottom:5px solid transparent; }
+        .xop-in::after { right:-1px; border-left:7px solid #d97706; }
+        .xop-out::after { right:-1px; border-left:7px solid #d97706; }
+        .xop-stub span { position:absolute; top:-9px; font-size:0.7rem; font-weight:700; color:#d97706; background:var(--bg, #fff); line-height:1; padding:0 1px; }
+        .xop-in span { left:-12px; }
+        .xop-out span { right:-14px; }
         .pred-warn { font-size:0.68rem; color:#b45309; background:#fff7ed; border-radius:4px; padding:3px 6px; margin-bottom:4px; }
         .pred-allops { display:flex; gap:6px; align-items:center; font-size:0.68rem; color:var(--text-muted); margin-top:4px; cursor:pointer; }
         .dp-lbl { font-size:0.72rem; color:var(--text-muted); margin-bottom:4px; display:block; }
@@ -1586,7 +1594,7 @@
         <button class="banner-btn" onclick="openConfigPanel()">Reconfigurer</button>
     </div>
 
-    <div style="position:fixed;bottom:10px;left:10px;z-index:3000;background:#b45309;color:#fff;padding:4px 10px;border-radius:4px;font-size:0.7rem;font-weight:700;pointer-events:none;">VERSION DE TEST - V63</div>
+    <div style="position:fixed;bottom:10px;left:10px;z-index:3000;background:#b45309;color:#fff;padding:4px 10px;border-radius:4px;font-size:0.7rem;font-weight:700;pointer-events:none;">VERSION DE TEST - V64</div>
     <div class="header-toggle-strip" id="headerToggleStrip">
         <div class="header-toggle-title">
             <strong>Gantt</strong>
@@ -1938,7 +1946,7 @@
         // ═══════════════════════════════════════════════════════════════════════
         // VERSION
         // ═══════════════════════════════════════════════════════════════════════
-        const WIDGET_VERSION = 'V63-test';
+        const WIDGET_VERSION = 'V64-test';
         console.log('[GANTT] ══ Widget version', WIDGET_VERSION, '══');
 
         // ═══════════════════════════════════════════════════════════════════════
@@ -2038,6 +2046,40 @@
             if (!dd) return false;
             if (Array.isArray(dd)) return dd.length > 0 && !(dd.length === 1 && dd[0] === 'L');
             return true;
+        }
+
+        // ── Liens avec une autre opération (V64) ───────────────────────────────────
+        // Quand la tâche liée n'est pas affichée, une petite flèche orange en pointillé arrive
+        // sur le début de la barre (prédécesseur) ou part de sa fin (successeur).
+        function crossOpLinks(t) {
+            const op = String(t[COL.projet]);
+            const preds = getPredecessors(t).map(id => tasks.find(x => x.id === id)).filter(x => x && String(x[COL.projet]) !== op);
+            const succs = tasks.filter(x => String(x[COL.projet]) !== op && getPredecessors(x).includes(t.id));
+            return { preds, succs };
+        }
+        function renderCrossOpStubs(rows) {
+            const shown = new Set(rows.filter(r => r.type === 'task').map(r => r.task.id));
+            const L = 34; // longueur de la flèche (px)
+            let out = '';
+            rows.forEach((row, i) => {
+                if (row.type !== 'task') return;
+                const t = row.task;
+                const { preds, succs } = crossOpLinks(t);
+                const st = getEffectiveStart(t), en = getEffectiveEnd(t);
+                if (!st || !en) return;
+                const y = i * 44 + 7; // au-dessus de la barre, pour ne pas masquer les dates
+                const fmt = (x, end) => `${getTaskProjetNom(x)} — ${getTaskTitre(x)}, ${end ? 'fin le ' + formatDate(getDisplayEnd(x)) : 'début le ' + formatDate(getEffectiveStart(x))}`;
+                const p = preds.filter(x => !shown.has(x.id)), sc = succs.filter(x => !shown.has(x.id));
+                if (p.length) {
+                    const x = dateToX(st);
+                    out += `<div class="xop-stub xop-in" style="left:${x - L}px; top:${y}px; width:${L}px" title="Dépend d'une autre opération :\n${escapeHtml(p.map(q => fmt(q, true)).join('\n'))}"><span>↗</span></div>`;
+                }
+                if (sc.length) {
+                    const x = dateToX(en);
+                    out += `<div class="xop-stub xop-out" style="left:${x}px; top:${y}px; width:${L}px" title="Une autre opération en dépend :\n${escapeHtml(sc.map(q => fmt(q, false)).join('\n'))}"><span>↗</span></div>`;
+                }
+            });
+            return out;
         }
 
         let predShowAllOps = false; // panneau : proposer les tâches des autres opérations comme prédécesseurs
@@ -3619,7 +3661,10 @@
                     const toggle = !tree ? '' : row.summary
                         ? `<span class="tree-toggle" data-toggle="${t.id}" title="${collapsedTasks.has(t.id) ? 'Déplier' : 'Replier'}"><span class="tri ${collapsedTasks.has(t.id) ? 'right' : 'down'}"></span></span>`
                         : '<span class="tree-toggle tree-leaf"></span>';
-                    const nom = tree ? `<span class="tree-num">${row.num || ''}</span>${escapeHtml(titre)}` : escapeHtml(titreOrder);
+                    const xl = crossOpLinks(t);
+                    const xop = (xl.preds.length || xl.succs.length)
+                        ? `<span class="xop-mark" title="Lien avec une autre opération : ${escapeHtml([...xl.preds, ...xl.succs].map(q => getTaskProjetNom(q)).filter((v, k, a) => a.indexOf(v) === k).join(', '))}">↗</span>` : '';
+                    const nom = (tree ? `<span class="tree-num">${row.num || ''}</span>${escapeHtml(titre)}` : escapeHtml(titreOrder)) + xop;
                     const chk = (layoutMode === 'single' && taskSelectMode)
                         ? `<input type="checkbox" class="task-show-chk" data-show="${t.id}" ${hiddenTasks.has(t.id) ? '' : 'checked'} ${!hiddenTasks.has(t.id) && row.masked ? 'disabled title="Masquée avec sa tâche parente"' : 'title="Afficher cette tâche"'}>` : '';
                     html += `<div class="task-row${sel}${row.summary ? ' summary-row' : ''}${row.masked ? ' task-masked' : ''}" data-id="${t.id}" style="height:${ROW_H}px;box-sizing:border-box;${depth ? `padding-left:${depth * 16}px;` : ''}">
@@ -4042,6 +4087,7 @@
                 html += `<div class="today-line" style="left: ${todayLeft}px;"></div>`;
             }
 
+            html += renderCrossOpStubs(rows);
             grid.innerHTML = html;
             rows.forEach(rw => { if (rw.masked) grid.querySelectorAll(`[data-id="${rw.task.id}"]`).forEach(el => el.classList.add('task-masked')); });
             lastRenderedRows = rows;
