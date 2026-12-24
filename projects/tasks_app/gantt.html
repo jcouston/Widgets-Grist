@@ -620,6 +620,9 @@
         .btn.danger { color:#dc2626; border-color:#fca5a5; }
         .btn.danger:hover { background:#fef2f2; }
         .modal-footer .btn.danger { background:#dc2626; color:white; border-color:#dc2626; }
+        .pred-other-op { color:#b45309; }
+        .pred-warn { font-size:0.68rem; color:#b45309; background:#fff7ed; border-radius:4px; padding:3px 6px; margin-bottom:4px; }
+        .pred-allops { display:flex; gap:6px; align-items:center; font-size:0.68rem; color:var(--text-muted); margin-top:4px; cursor:pointer; }
         .dp-lbl { font-size:0.72rem; color:var(--text-muted); margin-bottom:4px; display:block; }
         .dp-select { width:100%; padding:5px 8px; border:1px solid var(--border); border-radius:5px; font-size:0.78rem; font-family:inherit; box-sizing:border-box; }
         .draft-row { display:flex; align-items:center; background:#fffbeb; }
@@ -1934,7 +1937,7 @@
         // ═══════════════════════════════════════════════════════════════════════
         // VERSION
         // ═══════════════════════════════════════════════════════════════════════
-        const WIDGET_VERSION = 'V62';
+        const WIDGET_VERSION = 'V63';
         console.log('[GANTT] ══ Widget version', WIDGET_VERSION, '══');
 
         // ═══════════════════════════════════════════════════════════════════════
@@ -2036,6 +2039,7 @@
             return true;
         }
 
+        let predShowAllOps = false; // panneau : proposer les tâches des autres opérations comme prédécesseurs
         // Identifiants des prédécesseurs d'une tâche
         function getPredecessors(t) {
             const dd = t?.[COL.dependDe];
@@ -4278,9 +4282,12 @@
                 return _normIds(t[COL.dependDe]).indexOf(taskId_int) !== -1;
             });
 
+            // V63 : par défaut, seulement les tâches de la même opération ; les autres sur demande
+            const sameOp = (t) => String(t[COL.projet]) === String(task[COL.projet]);
             var candidats = tasks.filter(function(t) {
                 var tid = parseInt(t.id);
-                return tid !== taskId_int && !successorIds.has(tid) && depIds.indexOf(tid) === -1;
+                return tid !== taskId_int && !successorIds.has(tid) && depIds.indexOf(tid) === -1
+                    && (predShowAllOps || sameOp(t));
             });
 
             // Prédécesseurs — widget filtre avec recherche + cases cochées
@@ -4296,11 +4303,14 @@
 
             var predItemsHtml = allPredItems.map(function(pt) {
                 var chk = depIds.indexOf(parseInt(pt.id)) !== -1 ? ' checked' : '';
-                return '<label class="panel-filter-item" data-pred-id="' + pt.id +
-                    '" data-pred-nom="' + escapeHtml(getTaskTitreOrder(pt)).toLowerCase() + '">' +
+                var other = !sameOp(pt);
+                var nom = (hierarchyActive() ? getTaskTitre(pt) : getTaskTitreOrder(pt)) + (other ? ' — ' + getTaskProjetNom(pt) : '');
+                return '<label class="panel-filter-item' + (other ? ' pred-other-op' : '') + '" data-pred-id="' + pt.id +
+                    '" data-pred-nom="' + escapeHtml(nom).toLowerCase() + '"' + (other ? ' title="Tâche d\'une autre opération"' : '') + '>' +
                     '<input type="checkbox" value="' + pt.id + '"' + chk + '>' +
-                    escapeHtml(getTaskTitreOrder(pt)) + '</label>';
+                    (other ? '↗ ' : '') + escapeHtml(nom) + '</label>';
             }).join('');
+            var otherLinks = depIds.filter(function(id) { var pt = tasks.find(function(t) { return t.id === id; }); return pt && !sameOp(pt); }).length;
 
             var predsWidgetHtml = allPredItems.length
                 ? '<div class="panel-filter-widget" id="dp-pred-widget">' +
@@ -4314,7 +4324,10 @@
             }).join('');
 
             var depsHtml = '<div class="panel-section-title">Prédécesseurs</div>' +
+                (otherLinks ? '<div class="pred-warn">↗ ' + otherLinks + ' lien' + (otherLinks > 1 ? 's' : '') + ' vers une autre opération</div>' : '') +
                 predsWidgetHtml +
+                '<label class="pred-allops"><input type="checkbox" id="dp-pred-allops"' + (predShowAllOps ? ' checked' : '') +
+                '> Proposer aussi les tâches des autres opérations</label>' +
                 (succsHtml ? '<div class="panel-section-title" style="margin-top:8px;">Successeurs</div>' +
                     '<div class="assignee-list">' + succsHtml + '</div>' : '');
 
@@ -4456,6 +4469,9 @@
                 cb.addEventListener('change', () => updateAssignee(task.id, cb));
             });
 
+            document.getElementById('dp-pred-allops')?.addEventListener('change', (e) => {
+                predShowAllOps = e.target.checked; showDetailPanel(task.id);
+            });
             // Widget prédécesseurs
             const predSearchEl = document.getElementById('dp-pred-search');
             if (predSearchEl) {
