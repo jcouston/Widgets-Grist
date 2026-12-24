@@ -1863,7 +1863,7 @@
         </div>
         <div class="detail-panel-body" id="dp-body"></div>
         <div class="detail-panel-footer">
-            <button class="btn danger" onclick="confirmDeleteTask(detailPanelTaskId)" title="Supprimer cette tâche">🗑</button>
+            <button class="btn danger" onclick="confirmDeleteTask(detailPanelTaskId)" title="Supprimer cette tâche">Supprimer</button>
             <button class="btn" style="flex:1" onclick="editInGrist()">Ouvrir dans Grist</button>
             <button class="btn primary" style="flex:1" id="dp-save-btn" onclick="saveDetailPanel()">Enregistrer</button>
         </div>
@@ -2376,7 +2376,7 @@
             const can = hierarchyActive() || !!(COL.tacheParente && tasks.some(t => COL.tacheParente in t));
             m.innerHTML = `<div data-w="above">↑ Insérer une tâche au-dessus</div><div data-w="below">↓ Insérer une tâche en dessous</div>`
                 + (can ? `<div data-w="child">↳ Ajouter une sous-tâche</div>` : '')
-                + `<div class="menu-sep"></div><div data-del="1" class="menu-danger">🗑 Supprimer la tâche…</div>`;
+                + `<div class="menu-sep"></div><div data-del="1" class="menu-danger">✕ Supprimer la tâche…</div>`;
             m.querySelector('[data-del]').addEventListener('click', (e) => { e.stopPropagation(); m.classList.remove('open'); confirmDeleteTask(refId); });
             m.querySelectorAll('[data-w]').forEach(it => it.addEventListener('click', (e) => {
                 e.stopPropagation(); m.classList.remove('open');
@@ -4390,7 +4390,7 @@
 
                 <div class="field-group" style="margin-bottom:0">
                     <label style="font-size:0.72rem;color:var(--text-muted);margin-bottom:4px;display:block;">
-                        Titre adapté <span style="font-weight:400;opacity:0.65">(optionnel — remplace la catégorie dans l'affichage)</span>
+                        Titre <span style="font-weight:400;opacity:0.65">(optionnel — sinon nom de la catégorie)</span>
                     </label>
                     <input type="text" id="dp-titreAdapte" value="${escapeHtml(titreAdapteVal)}"
                         placeholder="Laisser vide pour utiliser la catégorie"
