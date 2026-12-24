@@ -602,7 +602,7 @@
         .tcols { display:flex; flex-shrink:0; gap:0; }
         .tcol { font-size:0.66rem; color:var(--text); text-align:right; padding-left:6px; white-space:nowrap;
             overflow:hidden; text-overflow:ellipsis; font-variant-numeric:tabular-nums; }
-        .task-show-chk { margin:0 2px 0 0; cursor:pointer; flex-shrink:0; }
+        .task-show-chk { margin:0 4px 0 0; cursor:pointer; flex-shrink:0; width:15px; height:15px; }
         .task-row { position:relative; }
         .row-add { position:absolute; left:1px; top:50%; transform:translateY(-50%); width:16px; height:16px; line-height:15px;
             text-align:center; border-radius:50%; background:var(--primary); color:white; font-weight:700; font-size:0.8rem;
@@ -1954,7 +1954,7 @@
         // ═══════════════════════════════════════════════════════════════════════
         // VERSION
         // ═══════════════════════════════════════════════════════════════════════
-        const WIDGET_VERSION = 'V67';
+        const WIDGET_VERSION = 'V68';
         console.log('[GANTT] ══ Widget version', WIDGET_VERSION, '══');
 
         // ═══════════════════════════════════════════════════════════════════════
@@ -3814,7 +3814,7 @@
                     const chk = (layoutMode === 'single' && taskSelectMode)
                         ? `<input type="checkbox" class="task-show-chk" data-show="${t.id}" ${hiddenTasks.has(t.id) ? '' : 'checked'} ${!hiddenTasks.has(t.id) && row.masked ? 'disabled title="Masquée avec sa tâche parente"' : 'title="Afficher cette tâche"'}>` : '';
                     html += `<div class="task-row${sel}${row.summary ? ' summary-row' : ''}${row.masked ? ' task-masked' : ''}" data-id="${t.id}" style="height:${ROW_H}px;box-sizing:border-box;${depth ? `padding-left:${depth * 16}px;` : ''}">
-                        ${layoutMode === 'single' ? `<span class="row-add" data-add="${t.id}" title="Insérer une tâche ici">+</span>` : ''}${chk}${drag}${toggle}
+                        ${layoutMode === 'single' && !taskSelectMode ? `<span class="row-add" data-add="${t.id}" title="Insérer une tâche ici">+</span>` : ''}${chk}${drag}${toggle}
                         <div class="task-priority-bar p${p}"></div>
                         <div class="task-info">
                             <div class="task-name">${jalon ? '<span class="milestone-icon">◆</span> ' : ''}${nom}</div>
@@ -3833,7 +3833,7 @@
             list.querySelectorAll('.row-add').forEach(el => {
                 el.addEventListener('click', (e) => { e.stopPropagation(); openInsertMenu(parseInt(el.dataset.add), e.clientX, e.clientY); });
             });
-            if (layoutMode === 'single') list.querySelectorAll('.task-row[data-id]').forEach(rw => {
+            if (layoutMode === 'single' && !taskSelectMode) list.querySelectorAll('.task-row[data-id]').forEach(rw => {
                 rw.addEventListener('contextmenu', (e) => { e.preventDefault(); openInsertMenu(parseInt(rw.dataset.id), e.clientX, e.clientY); });
             });
             const di = document.getElementById('draftInput');
