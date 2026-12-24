@@ -614,6 +614,14 @@
         .insert-menu.open { display:block; }
         .insert-menu div { padding:6px 12px; cursor:pointer; white-space:nowrap; }
         .insert-menu div:hover { background:var(--primary-light); color:var(--primary); }
+        .insert-menu .menu-sep { padding:0; height:1px; margin:3px 0; background:var(--border); cursor:default; }
+        .insert-menu .menu-danger { color:#dc2626; }
+        .insert-menu .menu-danger:hover { background:#fef2f2; color:#b91c1c; }
+        .btn.danger { color:#dc2626; border-color:#fca5a5; }
+        .btn.danger:hover { background:#fef2f2; }
+        .modal-footer .btn.danger { background:#dc2626; color:white; border-color:#dc2626; }
+        .dp-lbl { font-size:0.72rem; color:var(--text-muted); margin-bottom:4px; display:block; }
+        .dp-select { width:100%; padding:5px 8px; border:1px solid var(--border); border-radius:5px; font-size:0.78rem; font-family:inherit; box-sizing:border-box; }
         .draft-row { display:flex; align-items:center; background:#fffbeb; }
         .draft-input { flex:1; margin-right:12px; font-size:0.78rem; padding:5px 8px; border:1.5px solid var(--primary);
             border-radius:5px; font-family:inherit; }
@@ -1575,7 +1583,7 @@
         <button class="banner-btn" onclick="openConfigPanel()">Reconfigurer</button>
     </div>
 
-    <div style="position:fixed;bottom:10px;left:10px;z-index:3000;background:#b45309;color:#fff;padding:4px 10px;border-radius:4px;font-size:0.7rem;font-weight:700;pointer-events:none;">VERSION DE TEST - V61</div>
+    <div style="position:fixed;bottom:10px;left:10px;z-index:3000;background:#b45309;color:#fff;padding:4px 10px;border-radius:4px;font-size:0.7rem;font-weight:700;pointer-events:none;">VERSION DE TEST - V62</div>
     <div class="header-toggle-strip" id="headerToggleStrip">
         <div class="header-toggle-title">
             <strong>Gantt</strong>
@@ -1855,6 +1863,7 @@
         </div>
         <div class="detail-panel-body" id="dp-body"></div>
         <div class="detail-panel-footer">
+            <button class="btn danger" onclick="confirmDeleteTask(detailPanelTaskId)" title="Supprimer cette tâche">🗑</button>
             <button class="btn" style="flex:1" onclick="editInGrist()">Ouvrir dans Grist</button>
             <button class="btn primary" style="flex:1" id="dp-save-btn" onclick="saveDetailPanel()">Enregistrer</button>
         </div>
@@ -1926,7 +1935,7 @@
         // ═══════════════════════════════════════════════════════════════════════
         // VERSION
         // ═══════════════════════════════════════════════════════════════════════
-        const WIDGET_VERSION = 'V61-test';
+        const WIDGET_VERSION = 'V62-test';
         console.log('[GANTT] ══ Widget version', WIDGET_VERSION, '══');
 
         // ═══════════════════════════════════════════════════════════════════════
@@ -1967,7 +1976,8 @@
                     couleur:      'couleur',      // couleur de la barre (#RRGGBB), prioritaire sur la catégorie
                     toujoursVisible: 'toujoursVisible', // Bool : sous-tâche montrée sur la barre de sa parente repliée
                     retard:       'retard',       // retard au démarrage (jours), affiché en colonne
-                    groupe:       'groupe'        // ex. famille saisie : recopiée sur une tâche insérée au même niveau
+                    groupe:       'groupe',       // ex. famille saisie : recopiée sur une tâche insérée au même niveau
+                    typePhase:    'typePhase'     // Ref : type de phase, proposé dans le panneau à la place de la catégorie
                 },
                 responsableProjet: {
                     nom:      'Prenom_Nom',  // Nom complet affiché
@@ -2025,6 +2035,12 @@
             if (!dd) return false;
             if (Array.isArray(dd)) return dd.length > 0 && !(dd.length === 1 && dd[0] === 'L');
             return true;
+        }
+
+        // Identifiants des prédécesseurs d'une tâche
+        function getPredecessors(t) {
+            const dd = t?.[COL.dependDe];
+            return Array.isArray(dd) ? dd.filter(x => x !== 'L').map(Number).filter(n => n > 0) : [];
         }
 
         // ── Hiérarchie des tâches (V50) ──────────────────────────────────────────
@@ -2359,7 +2375,9 @@
             }
             const can = hierarchyActive() || !!(COL.tacheParente && tasks.some(t => COL.tacheParente in t));
             m.innerHTML = `<div data-w="above">↑ Insérer une tâche au-dessus</div><div data-w="below">↓ Insérer une tâche en dessous</div>`
-                + (can ? `<div data-w="child">↳ Ajouter une sous-tâche</div>` : '');
+                + (can ? `<div data-w="child">↳ Ajouter une sous-tâche</div>` : '')
+                + `<div class="menu-sep"></div><div data-del="1" class="menu-danger">🗑 Supprimer la tâche…</div>`;
+            m.querySelector('[data-del]').addEventListener('click', (e) => { e.stopPropagation(); m.classList.remove('open'); confirmDeleteTask(refId); });
             m.querySelectorAll('[data-w]').forEach(it => it.addEventListener('click', (e) => {
                 e.stopPropagation(); m.classList.remove('open');
                 pendingInsert = { refId, where: it.dataset.w };
@@ -2370,6 +2388,63 @@
             m.style.top = Math.min(y, window.innerHeight - 110) + 'px';
             m.classList.add('open');
         }
+        // ── Suppression d'une tâche (V62) ─────────────────────────────────────────
+        // Confirmation obligatoire. Une tâche récapitulative : supprimer aussi ses sous-tâches,
+        // ou les garder en les remontant d'un niveau. Les tâches qui en dépendaient gardent
+        // leur date de début actuelle si elles n'ont plus aucun prédécesseur.
+        function confirmDeleteTask(id) {
+            const t = tasks.find(x => x.id === id);
+            if (!t) return;
+            const desc = []; (function d(pid){ (childrenIndex.get(pid) || []).forEach(c => { desc.push(c); d(c.id); }); })(id);
+            const direct = childrenIndex.get(id) || [];
+            const succ = tasks.filter(x => getPredecessors(x).includes(id));
+            let m = document.getElementById('deleteModal');
+            if (!m) { m = document.createElement('div'); m.id = 'deleteModal'; m.className = 'modal-overlay'; document.body.appendChild(m); }
+            m.innerHTML = `<div class="modal" style="max-width:460px"><div class="modal-header">
+                <div class="modal-title">Supprimer une tâche</div><button class="modal-close" data-x>×</button></div>
+                <div class="modal-body" style="font-size:0.8rem;display:flex;flex-direction:column;gap:10px;">
+                <div>Supprimer définitivement <b>${escapeHtml(getTaskTitre(t))}</b> ?</div>
+                ${desc.length ? `<div style="display:flex;flex-direction:column;gap:6px;">
+                    <label><input type="radio" name="delmode" value="keep" checked> Garder ses ${direct.length} sous-tâche${direct.length > 1 ? 's' : ''} (elles remontent d'un niveau)</label>
+                    <label><input type="radio" name="delmode" value="all"> Supprimer aussi ses ${desc.length} sous-tâche${desc.length > 1 ? 's' : ''}</label></div>` : ''}
+                ${succ.length ? `<div style="color:var(--text-muted)">${succ.length} tâche${succ.length > 1 ? 's dépendent' : ' dépend'} de celle-ci : le lien sera retiré ; une tâche qui n'a plus de prédécesseur garde sa date de début actuelle.</div>` : ''}
+                <div style="color:#b45309">Annulable seulement avec « Annuler » (↶) de Grist.</div>
+                </div><div class="modal-footer" style="display:flex;gap:8px;justify-content:flex-end;padding:12px 16px;">
+                <button class="btn" data-x>Annuler</button><button class="btn danger" data-ok>Supprimer</button></div></div>`;
+            m.classList.add('open');
+            m.querySelectorAll('[data-x]').forEach(b => b.onclick = () => m.classList.remove('open'));
+            m.querySelector('[data-ok]').onclick = async () => {
+                const mode = m.querySelector('input[name=delmode]:checked')?.value || 'keep';
+                m.classList.remove('open');
+                await deleteTask(t, mode === 'all' ? desc : [], mode === 'keep' ? direct : []);
+            };
+        }
+        async function deleteTask(t, alsoDelete, reparent) {
+            const removed = new Set([t.id, ...alsoDelete.map(x => x.id)]);
+            const actions = [];
+            if (reparent.length && COL.tacheParente) {
+                const np = getParentId(t) || null;
+                actions.push(['BulkUpdateRecord', TABLE.tasks, reparent.map(x => x.id), { [COL.tacheParente]: reparent.map(() => np) }]);
+            }
+            // Successeurs restants : retirer le lien ; sans plus aucun prédécesseur, figer le début actuel
+            tasks.filter(x => !removed.has(x.id) && getPredecessors(x).some(p => removed.has(p))).forEach(x => {
+                const keep = getPredecessors(x).filter(p => !removed.has(p));
+                const upd = { [COL.dependDe]: keep.length ? ['L', ...keep] : null };
+                if (!keep.length && COL.dateDebut) {
+                    const st = getEffectiveStart(x);
+                    if (st) upd[COL.dateDebut] = dateToGrist(addDays(st, -getStartLagDays(x)));
+                }
+                actions.push(['UpdateRecord', TABLE.tasks, x.id, upd]);
+            });
+            actions.push(['BulkRemoveRecord', TABLE.tasks, [...removed]]);
+            try {
+                await grist.docApi.applyUserActions(actions);
+                if (removed.has(detailPanelTaskId)) closeDetailPanel();
+                showToast(removed.size > 1 ? `${removed.size} tâches supprimées` : 'Tâche supprimée', 'success');
+                await loadAllData();
+            } catch(e) { showToast('Suppression refusée : ' + (e.message || e), 'error', 6000); }
+        }
+
         async function createInsertedTask(nom) {
             const pi = pendingInsert;
             const ref = tasks.find(t => t.id === pi.refId);
@@ -4284,13 +4359,34 @@
             const phaseSelectHtml = '<select id="dp-phase" style="width:100%;padding:5px 8px;border:1px solid var(--border);border-radius:5px;font-size:0.78rem;">' + phaseOpts + '</select>';
             const titreAdapteVal = task[COL.titreAdapte] ? String(task[COL.titreAdapte]).trim() : '';
 
+            // V62 : champs de la hiérarchie et paramètres mappés (chacun n'apparaît que si sa colonne est mappée)
+            const has = (k) => COL[k] && (COL[k] in task);
+            const useType = has('typePhase') && (refOptions.typePhase || []).length;
+            const parentNow = getParentId(task);
+            // Tâche parente possible : même opération, ni elle-même ni l'une de ses sous-tâches
+            const descendants = new Set(); (function d(id){ (childrenIndex.get(id) || []).forEach(c => { descendants.add(c.id); d(c.id); }); })(task.id);
+            const parentChoices = has('tacheParente') ? tasks.filter(t => String(t[COL.projet]) === String(task[COL.projet]) && t.id !== task.id && !descendants.has(t.id))
+                .sort((a, b) => (getEffectiveStart(a) || 0) - (getEffectiveStart(b) || 0)) : [];
+            const parentSel = has('tacheParente') ? `<select id="dp-parent" class="dp-select"><option value="">— Aucune (tâche de niveau 1) —</option>${
+                parentChoices.map(t => `<option value="${t.id}"${t.id === parentNow ? ' selected' : ''}>${'· '.repeat(getTaskDepth(t))}${escapeHtml(getTaskTitre(t))}</option>`).join('')}</select>` : '';
+            const groupeSel = has('groupe') && !parentNow && (refOptions.groupe || []).length
+                ? refSelectHtml('dp-groupe', 'groupe', Number(task[COL.groupe]) || null, '— Aucune —') : '';
+            const typeSel = useType ? refSelectHtml('dp-type', 'typePhase', Number(task[COL.typePhase]) || null, '— Aucun —') : '';
+            const descVal = has('description') ? String(task[COL.description] || '') : null;
+
             document.getElementById('dp-body').innerHTML = `
                 ${retardHtml}
 
+                ${parentSel ? `<div class="field-group" style="margin-bottom:0">
+                    <label class="dp-lbl">Tâche parente</label>${parentSel}</div>` : ''}
+                ${groupeSel ? `<div class="field-group" style="margin-bottom:0">
+                    <label class="dp-lbl">Famille <span style="font-weight:400;opacity:0.65">(tâche de niveau 1 ; ses sous-tâches en héritent)</span></label>${groupeSel}</div>` : ''}
+                ${useType ? `<div class="field-group" style="margin-bottom:0">
+                    <label class="dp-lbl">Type de phase</label>${typeSel}</div>` : `
                 <div class="field-group" style="margin-bottom:0">
                     <label style="font-size:0.72rem;color:var(--text-muted);margin-bottom:4px;display:block;">Catégorie de phase</label>
                     ${phaseSelectHtml}
-                </div>
+                </div>`}
 
                 <div class="field-group" style="margin-bottom:0">
                     <label style="font-size:0.72rem;color:var(--text-muted);margin-bottom:4px;display:block;">
@@ -4325,6 +4421,18 @@
                         <input type="date" id="dp-dateFinCalc" value="${toDateInput(getEffectiveEnd(task))}" disabled>
                     </div>
                 </div>
+
+                ${has('retard') || has('toujoursVisible') ? `<div class="date-fields">
+                    ${has('retard') ? `<div class="field-group"><label>Retard au démarrage (jours)</label>
+                        <input type="number" id="dp-retard" value="${Number(task[COL.retard]) || 0}" style="width:100px;"></div>` : ''}
+                    ${has('toujoursVisible') && parentNow ? `<div class="field-group"><label>&nbsp;</label>
+                        <label style="display:flex;gap:6px;align-items:center;font-weight:400;text-transform:none;cursor:pointer;">
+                        <input type="checkbox" id="dp-visible" ${task[COL.toujoursVisible] ? 'checked' : ''}> Visible sur la tâche parente repliée</label></div>` : ''}
+                </div>` : ''}
+
+                ${descVal !== null ? `<div class="field-group" style="margin-bottom:0">
+                    <label class="dp-lbl">Description</label>
+                    <textarea id="dp-description" rows="2" class="dp-select" style="resize:vertical;">${escapeHtml(descVal)}</textarea></div>` : ''}
 
                 ${team.length ? `<div>
                     <div class="panel-section-title">Responsables</div>
@@ -4522,6 +4630,15 @@
                 if (dDebut) updates[COL.dateDebut] = dateInputToGrist(dDebut);
             }
             if (duree && changed('dp-duree')) updates[COL.duree] = duree;
+            // V62 : hiérarchie et paramètres mappés
+            const selChanged = (id) => { const el = document.getElementById(id); return el && [...el.options].some(o => o.selected !== o.defaultSelected); };
+            if (selChanged('dp-parent')) updates[COL.tacheParente] = parseInt(document.getElementById('dp-parent').value) || null;
+            if (selChanged('dp-groupe')) updates[COL.groupe] = parseInt(document.getElementById('dp-groupe').value) || null;
+            if (selChanged('dp-type')) updates[COL.typePhase] = parseInt(document.getElementById('dp-type').value) || null;
+            if (changed('dp-retard')) updates[COL.retard] = parseInt(document.getElementById('dp-retard').value) || 0;
+            const vis = document.getElementById('dp-visible');
+            if (vis && vis.checked !== vis.defaultChecked) updates[COL.toujoursVisible] = vis.checked;
+            if (changed('dp-description')) updates[COL.description] = document.getElementById('dp-description').value;
 
             if (!Object.keys(updates).length) {
                 showToast('Aucune modification à enregistrer', 'info');
@@ -5132,6 +5249,7 @@
             } catch(e) { tasks = []; }
 
             await loadSecondaryData();
+            await loadRefOptions();
             buildHierarchyIndex();
             loadCollapsedTasks();
             loadListPrefs();
@@ -5183,6 +5301,59 @@
         // type à jour quand une table est renommée : ce nom est donc toujours juste, alors
         // que la table de configuration garde l'ancien nom en texte.
         // Retourne les tables trouvées ; objet vide si l'information n'est pas lisible.
+        // Listes de choix du panneau pour les colonnes de référence mappées (type de phase, groupe…).
+        // La table cible et la colonne affichée viennent de la définition de la colonne dans Grist.
+        let refOptions = {}; // clé logique → [{ id, label, group, order }]
+        async function loadRefOptions() {
+            refOptions = {};
+            try {
+                const gt = convert(await grist.docApi.fetchTable('_grist_Tables'));
+                const gc = convert(await grist.docApi.fetchTable('_grist_Tables_column'));
+                const main = gt.find(t => t.tableId === TABLE.tasks);
+                if (!main) return;
+                const colOf = (tid, colId) => gc.find(c => c.parentId === tid && c.colId === colId);
+                const targetOf = (col) => { const m = /^Ref(?:List)?:(.+)$/.exec(col?.type || ''); return m ? m[1] : null; };
+                const groupTarget = targetOf(colOf(main.id, COL.groupe));
+                for (const key of ['typePhase', 'groupe']) {
+                    const col = colOf(main.id, COL[key]);
+                    const tgt = targetOf(col);
+                    if (!tgt) continue;
+                    const ttab = gt.find(t => t.tableId === tgt);
+                    const visCol = gc.find(c => c.id === col.visibleCol)?.colId;
+                    const rows = convert(await grist.docApi.fetchTable(tgt));
+                    const tcols = gc.filter(c => ttab && c.parentId === ttab.id);
+                    const orderCol = tcols.find(c => /^(ordre|order|num)$/i.test(c.colId) && /^(Numeric|Int)$/.test(c.type))?.colId;
+                    // Regroupement (ex. types par famille) si la table cible pointe vers la table du groupe
+                    const grpCol = key !== 'groupe' && groupTarget ? tcols.find(c => targetOf(c) === groupTarget) : null;
+                    let grpLabels = {};
+                    if (grpCol) {
+                        const gtab = gt.find(t => t.tableId === groupTarget);
+                        const gvis = gc.find(c => c.id === grpCol.visibleCol)?.colId;
+                        const gorder = gc.filter(c => gtab && c.parentId === gtab.id).find(c => /^(ordre|order|num)$/i.test(c.colId))?.colId;
+                        convert(await grist.docApi.fetchTable(groupTarget)).forEach(g => { grpLabels[g.id] = { label: String(g[gvis] ?? g.id), order: Number(g[gorder] ?? g.id) }; });
+                    }
+                    refOptions[key] = rows.map(rw => ({
+                        id: rw.id,
+                        label: String(rw[visCol] ?? rw.id),
+                        group: grpCol ? (grpLabels[rw[grpCol.colId]] || null) : null,
+                        groupId: grpCol ? rw[grpCol.colId] : null,
+                        order: orderCol ? Number(rw[orderCol]) : rw.id
+                    })).sort((a, b) => ((a.group?.order ?? 0) - (b.group?.order ?? 0)) || (a.order - b.order) || a.label.localeCompare(b.label));
+                }
+            } catch (e) { console.warn('[GANTT] Listes de référence illisibles :', e); }
+        }
+        function refSelectHtml(id, key, current, emptyLabel) {
+            const opts = refOptions[key] || [];
+            let html = `<option value="">${emptyLabel}</option>`, grp = undefined;
+            opts.forEach(o => {
+                const g = o.group?.label ?? null;
+                if (g !== grp) { if (grp !== undefined && grp !== null) html += '</optgroup>'; if (g !== null) html += `<optgroup label="${escapeHtml(g)}">`; grp = g; }
+                html += `<option value="${o.id}"${o.id === current ? ' selected' : ''}>${escapeHtml(o.label)}</option>`;
+            });
+            if (grp) html += '</optgroup>';
+            return `<select id="${id}" class="dp-select">${html}</select>`;
+        }
+
         async function tablesFromReferences() {
             try {
                 const gristTables  = convert(await grist.docApi.fetchTable('_grist_Tables'));
@@ -5502,7 +5673,8 @@
                         { name: 'couleur',       title: 'Couleur de la barre (#RRGGBB)', type: 'Any',    optional: true  },
                         { name: 'toujoursVisible', title: 'Visible sur la tâche parente repliée', type: 'Bool', optional: true },
                         { name: 'retard',        title: 'Retard au démarrage (jours)',  type: 'Numeric,Int', optional: true },
-                        { name: 'groupe',        title: 'Groupe recopié à l\'insertion (ex. famille)', type: 'Any', optional: true }
+                        { name: 'groupe',        title: 'Groupe recopié à l\'insertion (ex. famille)', type: 'Any', optional: true },
+                        { name: 'typePhase',     title: 'Type de phase (remplace la catégorie dans le panneau)', type: 'Ref', optional: true }
                     ]
                 });
 
