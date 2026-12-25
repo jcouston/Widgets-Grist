@@ -1954,7 +1954,7 @@
         // ═══════════════════════════════════════════════════════════════════════
         // VERSION
         // ═══════════════════════════════════════════════════════════════════════
-        const WIDGET_VERSION = 'V68';
+        const WIDGET_VERSION = 'V69';
         console.log('[GANTT] ══ Widget version', WIDGET_VERSION, '══');
 
         // ═══════════════════════════════════════════════════════════════════════
@@ -2148,7 +2148,11 @@
   .pbar button { font-size:13px; padding:5px 12px; border-radius:5px; border:0; cursor:pointer; background:#4f46e5; color:white; font-weight:600; }
   .pbar button.sec { background:#374151; }
   .pbar label { display:flex; gap:5px; align-items:center; cursor:pointer; }
-  #sheet { background:white; margin:16px auto; box-shadow:0 2px 10px rgba(0,0,0,0.2); box-sizing:border-box; padding:10mm; position:relative; overflow:hidden; }
+  /* Source mesurée hors écran ; l'aperçu et l'impression utilisent les pages construites à partir d'elle */
+  #sheet { position:absolute; left:-100000px; top:0; background:white; box-sizing:border-box; padding:0; }
+  .page { background:white; margin:16px auto; box-shadow:0 2px 10px rgba(0,0,0,0.2); box-sizing:border-box; padding:10mm; overflow:hidden; position:relative; }
+  .page .win { overflow:hidden; position:relative; }
+  .page .pno { position:absolute; right:6px; bottom:4px; font-size:10px; color:#9ca3af; }
   .pbreak { position:absolute; left:0; right:0; height:0; border-top:2px dashed #ef4444; z-index:40; }
   .pbreak span { position:absolute; right:4px; top:-16px; font-size:10px; color:#ef4444; background:white; padding:0 3px; }
   .phead { display:flex; justify-content:space-between; align-items:flex-end; border-bottom:2px solid #111827; padding-bottom:4px; margin-bottom:8px; }
@@ -2162,7 +2166,8 @@
   .gantt-body { display:flex !important; }
   .task-row:hover, .grid-row:hover { background:inherit !important; }
   * { -webkit-print-color-adjust:exact !important; print-color-adjust:exact !important; }
-  @media print { html, body { background:white !important; } .pbar, .pbreak { display:none !important; } #sheet { margin:0; box-shadow:none; padding:0; width:auto !important; height:auto !important; overflow:visible; } }
+  @media print { html, body { background:white !important; margin:0 !important; } .pbar, .pno, #sheet { display:none !important; }
+    .page { margin:0; box-shadow:none; break-after:page; page-break-after:always; } .page:last-child { break-after:auto; page-break-after:auto; } }
 </style><style id="pagecss"></style></head><body>
 <div class="pbar">
   <b>Aperçu avant impression</b>
@@ -2173,52 +2178,78 @@
   <label>Titre <input type="text" id="ttl" value="${escapeHtml(titre)}" size="34"></label>
   <button id="bprint">Imprimer / PDF</button><button class="sec" id="bpng">Image PNG</button>
 </div>
-<div id="sheet">
+<div id="pages"></div>
+<div id="sheet"><div id="content">
   <div class="phead"><h1 id="h1">${escapeHtml(titre)}</h1><div class="meta">${escapeHtml(periode)}<br>Édité le ${escapeHtml(today)}</div></div>
   <div id="zoomWrap"><div id="zoomBox">${clone.outerHTML}</div></div>
   <div class="plegend" id="legend">${legend.map(l => `<span><i style="background:${l.color}"></i>${escapeHtml(l.label)}</span>`).join('')}</div>
-</div>
+</div></div>
 <script>
   const MM = 96 / 25.4, SIZES = { A4: [297, 210], A3: [420, 297] };
   // L'aperçu reproduit les pages réelles : feuille aux dimensions du format choisi (marges 10 mm),
   // traits rouges aux sauts de page, nombre de pages affiché
+  // Pages réelles : chaque page est une feuille au format choisi (marges de 10 mm portées par la feuille,
+  // @page sans marge pour que le navigateur n'imprime ni en-tête ni pied de page) qui montre sa tranche du planning.
+  // Les coupures tombent entre deux lignes de tâches.
   function apply() {
     const [f, o] = document.getElementById('fmt').value.split(' ');
     const [L, S] = SIZES[f]; const w = o === 'landscape' ? L : S, h = o === 'landscape' ? S : L;
-    document.getElementById('pagecss').textContent = '@page { size: ' + f + ' ' + o + '; margin: 10mm; }';
-    const sheet = document.getElementById('sheet'); sheet.style.width = (w * MM) + 'px'; sheet.style.height = 'auto';
-    document.querySelectorAll('.pbreak').forEach(e => e.remove());
-    document.getElementById('legend').style.display = document.getElementById('leg').checked ? '' : 'none';
-    const box = document.getElementById('zoomBox'), wrap = document.getElementById('zoomWrap');
-    box.style.zoom = 1;
-    const availW = (w - 20) * MM, availH = (h - 20) * MM;
-    const cw = box.scrollWidth, ch = box.scrollHeight;
-    const other = sheet.scrollHeight - ch - 20 * MM; // en-tête, légende
-    const mode = document.getElementById('fit').value;
-    let k = 1;
-    if (mode === 'w') k = Math.min(1, availW / cw);
-    if (mode === 'p') k = Math.min(1, availW / cw, (availH - other - 12) / ch);
-    box.style.zoom = k;
-    const contentH = sheet.scrollHeight - 20 * MM;
-    const pages = Math.max(1, Math.ceil((contentH - 10) / availH)); // petite tolérance d'arrondi
-    sheet.style.height = (pages * h * MM) + 'px';
-    for (let i = 1; i < pages; i++) {
-      const b = document.createElement('div'); b.className = 'pbreak'; b.style.top = (i * h * MM) + 'px';
-      b.innerHTML = '<span>page ' + (i + 1) + '</span>'; sheet.appendChild(b);
-    }
-    const cut = mode === '1' && cw * k > availW + 1;
-    document.getElementById('pinfo').textContent = '→ ' + pages + ' page' + (pages > 1 ? 's' : '') + ' ' + f + (cut ? ' (coupé à droite : choisir une autre échelle)' : '') + ' · ' + Math.round(k * 100) + ' %';
+    document.getElementById('pagecss').textContent = '@page { size: ' + f + ' ' + o + '; margin: 0; }';
     document.getElementById('h1').textContent = document.getElementById('ttl').value;
     document.title = document.getElementById('ttl').value + ' - planning';
+    const sheet = document.getElementById('sheet'), content = document.getElementById('content');
+    const availW = (w - 20) * MM, availH = Math.floor((h - 20) * MM) - 2;
+    sheet.style.width = availW + 'px';
+    document.getElementById('legend').style.display = document.getElementById('leg').checked ? '' : 'none';
+    const box = document.getElementById('zoomBox');
+    box.style.zoom = 1;
+    const cw = box.scrollWidth, ch = box.scrollHeight;
+    const other = content.scrollHeight - ch; // en-tête, légende
+    const mode = document.getElementById('fit').value;
+    let k = 1;
+    if (mode === 'w') k = Math.min(1, (availW - 2) / cw);
+    if (mode === 'p') k = Math.min(1, (availW - 2) / cw, (availH - other - 4) / ch);
+    box.style.zoom = k;
+    const top0 = content.getBoundingClientRect().top, total = Math.ceil(content.getBoundingClientRect().height);
+    // Bas de chaque ligne (liste des tâches ou vue Compact) : coupures possibles
+    const cuts = [...content.querySelectorAll('.task-row, .group-header, .compact-row')]
+      .map(e => Math.round(e.getBoundingClientRect().bottom - top0)).filter(y => y > 0).sort((a, b) => a - b);
+    const segs = []; let s0 = 0;
+    while (s0 < total - 1) {
+      let end = Math.min(total, s0 + availH);
+      if (end < total) {
+        const ok = cuts.filter(y => y > s0 + availH * 0.4 && y <= s0 + availH);
+        if (ok.length) end = ok[ok.length - 1];
+      }
+      segs.push([s0, end]); s0 = end;
+      if (segs.length > 200) break;
+    }
+    const pages = document.getElementById('pages'); pages.innerHTML = '';
+    segs.forEach(([a, b], i) => {
+      const pg = document.createElement('div'); pg.className = 'page';
+      pg.style.width = (w * MM) + 'px'; pg.style.height = (h * MM) + 'px';
+      const win = document.createElement('div'); win.className = 'win'; win.style.height = (b - a) + 'px';
+      const c = content.cloneNode(true); c.removeAttribute('id'); c.querySelectorAll('[id]').forEach(e => e.removeAttribute('id'));
+      c.style.marginTop = (-a) + 'px';
+      win.appendChild(c); pg.appendChild(win);
+      if (segs.length > 1) { const n = document.createElement('div'); n.className = 'pno'; n.textContent = 'page ' + (i + 1) + ' / ' + segs.length; pg.appendChild(n); }
+      pages.appendChild(pg);
+    });
+    const nb = segs.length;
+    const cut = mode === '1' && cw * k > availW + 1;
+    document.getElementById('pinfo').textContent = '→ ' + nb + ' page' + (nb > 1 ? 's' : '') + ' ' + f + (cut ? ' (coupé à droite : choisir une autre échelle)' : '') + ' · ' + Math.round(k * 100) + ' %';
   }
   ['fmt','fit','leg'].forEach(id => document.getElementById(id).addEventListener('change', apply));
   document.getElementById('ttl').addEventListener('input', apply);
   document.getElementById('bprint').onclick = () => window.print();
   document.getElementById('bpng').onclick = () => {
-    const go = () => html2canvas(document.getElementById('sheet'), { scale: 2, backgroundColor: '#ffffff' }).then(c => {
+    const sh = document.getElementById('sheet');
+    const go = () => { sh.style.left = '0'; sh.style.padding = '10mm'; sh.style.width = 'auto';
+      return html2canvas(sh, { scale: 2, backgroundColor: '#ffffff' }).then(c => {
+      sh.style.left = ''; sh.style.padding = ''; apply();
       const a = document.createElement('a'); a.download = document.getElementById('ttl').value.replace(/[^\\w\\- ]+/g, '').trim() + ' - planning.png';
       a.href = c.toDataURL('image/png'); a.click();
-    });
+    }); };
     if (window.html2canvas) return go();
     const sc = document.createElement('script'); sc.src = 'https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js';
     sc.onload = go; sc.onerror = () => alert('Impossible de charger le module image (connexion).'); document.head.appendChild(sc);
