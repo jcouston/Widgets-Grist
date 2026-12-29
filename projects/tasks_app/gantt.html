@@ -2762,16 +2762,39 @@
             if (oldParent !== newParentId) {
                 sortedSiblings(oldParent, op).filter(x => x.id !== t.id).forEach((x, i) => { if (x[COL.ordre] !== i + 1) ord.set(x.id, i + 1); });
             }
+            // Liens impossibles : une sous-tâche ne peut pas dépendre de l'une de ses tâches parentes,
+            // ni une tâche parente de l'une de ses sous-tâches (référence circulaire dans les dates).
+            // Ils sont retirés ; une tâche qui n'a plus de prédécesseur garde sa date de début actuelle.
+            const cut = [];
+            if (oldParent !== newParentId) {
+                const subtree = new Set([t.id]);
+                (function d(id) { (childrenIndex.get(id) || []).forEach(c => { subtree.add(c.id); d(c.id); }); })(t.id);
+                const anc = new Set();
+                for (let a = newParentId, g = 0; a && g < 50; a = getParentId(tasks.find(x => x.id === a)), g++) anc.add(a);
+                tasks.forEach(x => {
+                    const preds = getPredecessors(x);
+                    const bad = subtree.has(x.id) ? preds.filter(q => anc.has(q)) : anc.has(x.id) ? preds.filter(q => subtree.has(q)) : [];
+                    if (bad.length) cut.push({ x, bad, keep: preds.filter(q => !bad.includes(q)) });
+                });
+            }
             // La nouvelle parente était une tâche simple : elle devient récapitulative (comme dans MS Project)
             const np = newParentId ? tasks.find(x => x.id === newParentId) : null;
-            if (np && oldParent !== newParentId && !hasChildren(np)) {
-                const dureeTxt = np[COL.duree] ? formatDureeTexteFromDate(np[COL.duree], getEffectiveStart(np)) : '';
-                const nSucc = tasks.filter(x => getPredecessors(x).includes(np.id)).length;
-                const ok = await confirmModal('Créer une tâche récapitulative',
-                    `<div>« <b>${escapeHtml(getTaskTitre(np))}</b> » va devenir une tâche récapitulative : ses dates viendront de ses sous-tâches${dureeTxt ? ` et sa durée propre (<b>${escapeHtml(dureeTxt)}</b>) ne comptera plus` : ''}.</div>`
-                    + (nSucc ? `<div style="color:#b45309">${nSucc} tâche${nSucc > 1 ? 's dépendent' : ' dépend'} d'elle et ${nSucc > 1 ? 'peuvent' : 'peut'} être décalée${nSucc > 1 ? 's' : ''}.</div>` : '')
-                    + `<div style="color:var(--text-muted)">Pour garder sa durée, ajoutez plutôt une tâche au même niveau, ou annulez ensuite avec Alt+Maj+←.</div>`,
-                    'Continuer');
+            const becomesSummary = np && oldParent !== newParentId && !hasChildren(np);
+            if (becomesSummary || cut.length) {
+                const nm = (id) => escapeHtml(getTaskTitre(tasks.find(x => x.id === id) || {}));
+                let html = '';
+                if (becomesSummary) {
+                    const dureeTxt = np[COL.duree] ? formatDureeTexteFromDate(np[COL.duree], getEffectiveStart(np)) : '';
+                    const nSucc = tasks.filter(x => getPredecessors(x).includes(np.id) && !cut.some(c => c.x.id === x.id)).length;
+                    html += `<div>« <b>${escapeHtml(getTaskTitre(np))}</b> » va devenir une tâche récapitulative : ses dates viendront de ses sous-tâches${dureeTxt ? ` et sa durée propre (<b>${escapeHtml(dureeTxt)}</b>) ne comptera plus` : (isJalon(np) ? ' : ce ne sera plus un jalon' : '')}.</div>`
+                        + (nSucc ? `<div style="color:#b45309">${nSucc} tâche${nSucc > 1 ? 's dépendent' : ' dépend'} d'elle et ${nSucc > 1 ? 'peuvent' : 'peut'} être décalée${nSucc > 1 ? 's' : ''}.</div>` : '');
+                }
+                if (cut.length) {
+                    html += `<div>Lien${cut.length > 1 ? 's' : ''} retiré${cut.length > 1 ? 's' : ''} (une sous-tâche ne peut pas dépendre de sa tâche parente, ni l'inverse) :<ul style="margin:4px 0 0 18px;padding:0">`
+                        + cut.map(c => `<li>« ${nm(c.x.id)} » dépendait de « ${c.bad.map(nm).join(' », « ')} »${c.keep.length ? '' : ' — elle garde sa date de début actuelle'}</li>`).join('') + '</ul></div>';
+                }
+                if (becomesSummary) html += `<div style="color:var(--text-muted)">Pour garder sa durée, ajoutez plutôt une tâche au même niveau, ou annulez ensuite avec Alt+Maj+←.</div>`;
+                const ok = await confirmModal(becomesSummary ? 'Créer une tâche récapitulative' : 'Liens à retirer', html, 'Continuer');
                 if (!ok) return;
             }
             const actions = [];
@@ -2784,6 +2807,14 @@
                 }
                 actions.push(['UpdateRecord', TABLE.tasks, t.id, upd]);
             }
+            cut.forEach(c => {
+                const upd = { [COL.dependDe]: c.keep.length ? ['L', ...c.keep] : null };
+                if (!c.keep.length && COL.dateDebut) {
+                    const st = getEffectiveStart(c.x);
+                    if (st) upd[COL.dateDebut] = dateToGrist(addDays(st, -getStartLagDays(c.x)));
+                }
+                actions.push(['UpdateRecord', TABLE.tasks, c.x.id, upd]);
+            });
             if (ord.size) actions.push(['BulkUpdateRecord', TABLE.tasks, [...ord.keys()], { [COL.ordre]: [...ord.values()] }]);
             if (!actions.length) return;
             if (newParentId && collapsedTasks.has(newParentId)) { collapsedTasks.delete(newParentId); saveCollapsedTasks(); }
