@@ -502,6 +502,13 @@
         .task-row.sortable-ghost { opacity: 0.4; }
         .task-row.sortable-chosen { background: var(--primary-light); box-shadow: 0 2px 8px rgba(0,0,0,0.1); }
 
+        /* V73 : réorganisation de l'arbre */
+        .tree-drag { color: var(--text-muted); cursor: grab; opacity: 0; font-size: 0.8rem; padding: 4px 4px; margin-right: 2px; user-select: none; flex-shrink: 0; }
+        .task-row:hover .tree-drag { opacity: 0.8; }
+        body.tree-dragging, body.tree-dragging * { cursor: grabbing !important; user-select: none; }
+        .task-row.tree-drag-src { opacity: 0.45; }
+        #treeDropLine { position: absolute; left: 0; right: 0; height: 0; border-top: 3px solid var(--primary); z-index: 30; pointer-events: none; display: none; }
+        #treeDropLine::before { content: ''; position: absolute; left: -2px; top: -6px; width: 9px; height: 9px; border-radius: 50%; background: var(--primary); }
         .drag-handle {
             color: var(--text-muted);
             cursor: grab;
@@ -1975,7 +1982,7 @@
         // ═══════════════════════════════════════════════════════════════════════
         // VERSION
         // ═══════════════════════════════════════════════════════════════════════
-        const WIDGET_VERSION = 'V72';
+        const WIDGET_VERSION = 'V73';
         console.log('[GANTT] ══ Widget version', WIDGET_VERSION, '══');
 
         // ═══════════════════════════════════════════════════════════════════════
@@ -2703,7 +2710,9 @@
             const can = hierarchyActive() || !!(COL.tacheParente && tasks.some(t => COL.tacheParente in t));
             m.innerHTML = `<div data-w="above">↑ Insérer une tâche au-dessus</div><div data-w="below">↓ Insérer une tâche en dessous</div>`
                 + (can ? `<div data-w="child">↳ Ajouter une sous-tâche</div>` : '')
+                + (canReorganize() ? `<div class="menu-sep"></div><div data-lvl="in">→ Abaisser (sous la tâche au-dessus) <span style="opacity:.55">Alt+Maj+→</span></div><div data-lvl="out">← Hausser d'un niveau <span style="opacity:.55">Alt+Maj+←</span></div>` : '')
                 + `<div class="menu-sep"></div><div data-del="1" class="menu-danger">✕ Supprimer la tâche…</div>`;
+            m.querySelectorAll('[data-lvl]').forEach(it => it.addEventListener('click', (e) => { e.stopPropagation(); m.classList.remove('open'); changeTaskLevel(refId, it.dataset.lvl); }));
             m.querySelector('[data-del]').addEventListener('click', (e) => { e.stopPropagation(); m.classList.remove('open'); confirmDeleteTask(refId); });
             m.querySelectorAll('[data-w]').forEach(it => it.addEventListener('click', (e) => {
                 e.stopPropagation(); m.classList.remove('open');
@@ -2715,6 +2724,149 @@
             m.style.top = Math.min(y, window.innerHeight - 110) + 'px';
             m.classList.add('open');
         }
+        // ── Réorganisation de l'arbre (V73) ────────────────────────────────────────
+        // Abaisser / hausser une tâche (Alt+Maj+→ / ←, comme MS Project) et déplacer une tâche
+        // par glisser-déposer dans la liste. La tâche emporte ses sous-tâches. Écrit la tâche
+        // parente et l'ordre (renuméroté 1, 2, 3… parmi les tâches de même parent).
+        function canReorganize() {
+            return layoutMode === 'single' && !taskSelectMode && !!COL.tacheParente
+                && tasks.some(t => COL.tacheParente in t) && tasks.some(t => COL.ordre in t);
+        }
+        function sortedSiblings(parentId, opVal) {
+            const order = new Map(tasks.map((t, i) => [t.id, i]));
+            return tasks.filter(t => (getParentId(t) || null) === (parentId || null) && String(t[COL.projet]) === String(opVal))
+                .sort((a, b) => {
+                    const oa = getTaskOrdre(a), ob = getTaskOrdre(b);
+                    if (oa !== ob) return oa === Infinity ? 1 : ob === Infinity ? -1 : oa - ob;
+                    return order.get(a.id) - order.get(b.id);
+                });
+        }
+        function topAncestor(t) {
+            let a = t, g = 0;
+            while (a && getParentId(a) && g++ < 50) a = tasks.find(x => x.id === getParentId(a));
+            return a;
+        }
+        // Déplace t sous newParentId (null = niveau 1), avant/après refId ou à la fin
+        async function moveTask(t, newParentId, refId, where) {
+            newParentId = newParentId || null;
+            for (let a = newParentId, g = 0; a && g < 50; a = getParentId(tasks.find(x => x.id === a)), g++) {
+                if (a === t.id) { showToast('Impossible : une tâche ne peut pas aller sous ses propres sous-tâches', 'warning'); return; }
+            }
+            const op = t[COL.projet], oldParent = getParentId(t) || null;
+            const dest = sortedSiblings(newParentId, op).filter(x => x.id !== t.id);
+            let k = dest.length;
+            if (refId && where !== 'end') { const i = dest.findIndex(x => x.id === refId); if (i >= 0) k = where === 'before' ? i : i + 1; }
+            dest.splice(k, 0, t);
+            const ord = new Map();
+            dest.forEach((x, i) => { if (x[COL.ordre] !== i + 1) ord.set(x.id, i + 1); });
+            if (oldParent !== newParentId) {
+                sortedSiblings(oldParent, op).filter(x => x.id !== t.id).forEach((x, i) => { if (x[COL.ordre] !== i + 1) ord.set(x.id, i + 1); });
+            }
+            const actions = [];
+            if (oldParent !== newParentId) {
+                const upd = { [COL.tacheParente]: newParentId };
+                // Devenue tâche de niveau 1 : elle garde le groupe (ex. famille) de sa branche d'origine
+                if (!newParentId && COL.groupe && (COL.groupe in t) && !t[COL.groupe]) {
+                    const g = topAncestor(t)?.[COL.groupe];
+                    if (g) upd[COL.groupe] = g;
+                }
+                actions.push(['UpdateRecord', TABLE.tasks, t.id, upd]);
+            }
+            if (ord.size) actions.push(['BulkUpdateRecord', TABLE.tasks, [...ord.keys()], { [COL.ordre]: [...ord.values()] }]);
+            if (!actions.length) return;
+            if (newParentId && collapsedTasks.has(newParentId)) { collapsedTasks.delete(newParentId); saveCollapsedTasks(); }
+            try {
+                await grist.docApi.applyUserActions(actions);
+                selectedTaskId = t.id;
+                await loadAllData();
+                showToast(oldParent !== newParentId ? 'Tâche déplacée (niveau modifié)' : 'Ordre modifié', 'success');
+            } catch (e) { showToast('Déplacement refusé : ' + (e.message || e), 'error', 6000); }
+        }
+        function changeTaskLevel(id, dir) {
+            if (!canReorganize()) return;
+            const t = tasks.find(x => x.id === id);
+            if (!t) return;
+            const parent = getParentId(t) || null;
+            if (dir === 'in') {
+                const sibs = sortedSiblings(parent, t[COL.projet]);
+                const prev = sibs[sibs.findIndex(x => x.id === t.id) - 1];
+                if (!prev) { showToast('Pas de tâche au-dessus au même niveau : impossible d\'abaisser', 'warning'); return; }
+                moveTask(t, prev.id, null, 'end');
+            } else {
+                if (!parent) { showToast('La tâche est déjà au premier niveau', 'warning'); return; }
+                const p = tasks.find(x => x.id === parent);
+                moveTask(t, getParentId(p) || null, parent, 'after');
+            }
+        }
+        document.addEventListener('keydown', (e) => {
+            if (!e.altKey || !e.shiftKey || (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft')) return;
+            if (e.target.closest && e.target.closest('input, textarea, select, [contenteditable]')) return;
+            if (!selectedTaskId || !canReorganize()) return;
+            e.preventDefault();
+            changeTaskLevel(selectedTaskId, e.key === 'ArrowRight' ? 'in' : 'out');
+        });
+        // Glisser-déposer : la ligne bleue montre l'emplacement. La tâche prend le niveau de la
+        // tâche située juste en dessous de la ligne (à la fin de l'opération : celui de la tâche au-dessus).
+        let treeDrag = null;
+        function startTreeDrag(e) {
+            if (e.button !== 0) return;
+            e.preventDefault(); e.stopPropagation();
+            const id = parseInt(e.currentTarget.dataset.drag);
+            const t = tasks.find(x => x.id === id);
+            if (!t) return;
+            treeDrag = { t, y0: e.clientY, moved: false, target: null };
+            document.addEventListener('mousemove', moveTreeDrag);
+            document.addEventListener('mouseup', endTreeDrag);
+        }
+        function treeDropTarget(clientY) {
+            const list = document.getElementById('taskList');
+            const rowsEl = [...list.querySelectorAll('.task-row[data-id]')];
+            if (!rowsEl.length) return null;
+            let idx = rowsEl.length; // index de la ligne située sous l'emplacement
+            for (let i = 0; i < rowsEl.length; i++) {
+                const r = rowsEl[i].getBoundingClientRect();
+                if (clientY < r.top + r.height / 2) { idx = i; break; }
+            }
+            const byEl = (el) => el ? tasks.find(x => x.id === parseInt(el.dataset.id)) : null;
+            const A = byEl(rowsEl[idx - 1]), B = byEl(rowsEl[idx]);
+            const op = String(treeDrag.t[COL.projet]);
+            const lineEl = rowsEl[idx] || rowsEl[idx - 1];
+            const r = lineEl.getBoundingClientRect(), lr = list.getBoundingClientRect();
+            const y = (rowsEl[idx] ? r.top : r.bottom) - lr.top + list.scrollTop;
+            if (B && String(B[COL.projet]) === op && B.id !== treeDrag.t.id) return { parent: getParentId(B) || null, ref: B.id, where: 'before', y, indent: rowsEl[idx].style.paddingLeft };
+            if (A && String(A[COL.projet]) === op && A.id !== treeDrag.t.id) return { parent: getParentId(A) || null, ref: A.id, where: 'after', y, indent: rowsEl[idx - 1].style.paddingLeft };
+            return { none: true, y };
+        }
+        function moveTreeDrag(e) {
+            if (!treeDrag) return;
+            if (!treeDrag.moved && Math.abs(e.clientY - treeDrag.y0) < 4) return;
+            const list = document.getElementById('taskList');
+            if (!treeDrag.moved) {
+                treeDrag.moved = true;
+                document.body.classList.add('tree-dragging');
+                list.querySelector(`.task-row[data-id="${treeDrag.t.id}"]`)?.classList.add('tree-drag-src');
+            }
+            let line = document.getElementById('treeDropLine');
+            if (!line || line.parentElement !== list) { line?.remove(); line = document.createElement('div'); line.id = 'treeDropLine'; list.appendChild(line); }
+            if (getComputedStyle(list).position === 'static') list.style.position = 'relative';
+            const tg = treeDropTarget(e.clientY);
+            treeDrag.target = tg && !tg.none ? tg : null;
+            if (!treeDrag.target) { line.style.display = 'none'; return; }
+            line.style.display = 'block';
+            line.style.top = (tg.y - 1) + 'px';
+            line.style.left = (parseInt(tg.indent) || 0) + 'px';
+        }
+        function endTreeDrag() {
+            document.removeEventListener('mousemove', moveTreeDrag);
+            document.removeEventListener('mouseup', endTreeDrag);
+            document.body.classList.remove('tree-dragging');
+            document.getElementById('treeDropLine')?.remove();
+            document.querySelectorAll('.tree-drag-src').forEach(el => el.classList.remove('tree-drag-src'));
+            const d = treeDrag; treeDrag = null;
+            if (!d || !d.moved || !d.target) return;
+            moveTask(d.t, d.target.parent, d.target.ref, d.target.where);
+        }
+
         // ── Suppression d'une tâche (V62) ─────────────────────────────────────────
         // Confirmation obligatoire. Une tâche récapitulative : supprimer aussi ses sous-tâches,
         // ou les garder en les remontant d'un niveau. Les tâches qui en dépendaient gardent
@@ -3956,6 +4108,7 @@
                             ${projetNom ? `<div class="task-projet">${escapeHtml(projetNom)}</div>` : ''}
                             ${shownListCols().some(c => c.key === 'debut' || c.key === 'fin') ? '' : `<div class="task-dates">${formatDateShort(tStart)} → ${formatDateShort(tEnd)}</div>`}
                         </div>
+                        ${canReorganize() ? `<span class="tree-drag" data-drag="${t.id}" title="Glisser pour déplacer la tâche (avec ses sous-tâches)">⋮⋮</span>` : ''}
                         ${listColsCells(t, row)}
 
                     </div>`;
@@ -3964,6 +4117,7 @@
 
             list.innerHTML = html;
 
+            list.querySelectorAll('.tree-drag').forEach(h => h.addEventListener('mousedown', startTreeDrag));
             // Insertion d'une tâche : bouton + au survol ou clic droit sur la ligne
             list.querySelectorAll('.row-add').forEach(el => {
                 el.addEventListener('click', (e) => { e.stopPropagation(); openInsertMenu(parseInt(el.dataset.add), e.clientX, e.clientY); });
