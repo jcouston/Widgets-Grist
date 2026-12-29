@@ -631,6 +631,7 @@
         .ech-mark::before { background:transparent; }
         .ech-mark span { position:absolute; top:-3px; left:7px; font-size:0.62rem; font-weight:600; color:#374151; white-space:nowrap; background:rgba(255,255,255,0.85); padding:0 2px; border-radius:2px; }
         .ech-mark.late span { color:#dc2626; }
+        .tcol.tcol-late { color:#dc2626; font-weight:600; }
         .ech-gap { position:absolute; height:0; border-top:2px dotted #6b7280; z-index:12; pointer-events:none; }
         .ech-gap.late { border-top:3px solid rgba(220,38,38,0.55); }
         .compact-grid .ech-mark { top:2px; bottom:2px; }
@@ -1609,7 +1610,7 @@
     <!-- Bandeau d'avertissement : colonnes secondaires introuvables -->
     <div id="missingColsBanner">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-    <div style="position:fixed;bottom:10px;left:10px;z-index:3000;background:#b45309;color:#fff;padding:4px 10px;border-radius:4px;font-size:0.7rem;font-weight:700;pointer-events:none;">VERSION DE TEST - V71</div>
+    <div style="position:fixed;bottom:10px;left:10px;z-index:3000;background:#b45309;color:#fff;padding:4px 10px;border-radius:4px;font-size:0.7rem;font-weight:700;pointer-events:none;">VERSION DE TEST - V72</div>
             <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path>
             <line x1="12" y1="9" x2="12" y2="13"></line>
             <line x1="12" y1="17" x2="12.01" y2="17"></line>
@@ -1975,7 +1976,7 @@
         // ═══════════════════════════════════════════════════════════════════════
         // VERSION
         // ═══════════════════════════════════════════════════════════════════════
-        const WIDGET_VERSION = 'V71-test';
+        const WIDGET_VERSION = 'V72-test';
         console.log('[GANTT] ══ Widget version', WIDGET_VERSION, '══');
 
         // ═══════════════════════════════════════════════════════════════════════
@@ -2399,9 +2400,26 @@
             { key: 'debut',  label: 'Début',  w: 64 },
             { key: 'fin',    label: 'Fin',    w: 64 },
             { key: 'duree',  label: 'Durée',  w: 112 },
-            { key: 'retard', label: 'Retard', w: 48, needs: 'retard' }
+            { key: 'retard', label: 'Retard', w: 48, needs: 'retard' },
+            { key: 'echeance', label: 'Échéance', w: 64, needs: 'echeance' }
         ];
-        let listCols = { debut: false, fin: false, duree: false, retard: false };
+        let listCols = { debut: false, fin: false, duree: false, retard: false, echeance: false };
+
+        // Saisie d'une date au clavier (V72) : jj/mm/aaaa, jj/mm/aa, jjmmaaaa, jjmmaa, séparateurs / . - ou espace.
+        // Renvoie un horodatage Grist (secondes, minuit UTC), null si vide (effacer), undefined si invalide.
+        function parseDateSaisie(v) {
+            const s = String(v || '').trim();
+            if (!s) return null;
+            let m = s.match(/^(\d{1,2})[\/.\- ](\d{1,2})[\/.\- ](\d{2}|\d{4})$/) || s.match(/^(\d{2})(\d{2})(\d{4}|\d{2})$/);
+            if (!m) return undefined;
+            const d = +m[1], mo = +m[2]; let y = +m[3];
+            if (m[3].length === 2) y += 2000;
+            const ts = Date.UTC(y, mo - 1, d);
+            const back = new Date(ts);
+            if (back.getUTCFullYear() !== y || back.getUTCMonth() !== mo - 1 || back.getUTCDate() !== d) return undefined;
+            return ts / 1000;
+        }
+        const formatDateSaisie = (d) => d ? String(d.getUTCDate()).padStart(2, '0') + '/' + String(d.getUTCMonth() + 1).padStart(2, '0') + '/' + d.getUTCFullYear() : '';
         let listWidth = 260;
         let compactWidth = 260; // largeur de la colonne des opérations en vue Compact
         function availableListCols() {
@@ -2466,18 +2484,21 @@
                 if (k === 'fin') return en ? formatDateBar(en) + '/' + String(en.getFullYear()).slice(2) : '';
                 if (k === 'duree') return (jours || jours === 0) && st ? formatDureeTexteFromDate(jours, st) : '';
                 if (k === 'retard') { const v = Number(t[COL.retard]); return sum || !v ? '' : (v > 0 ? '+' : '') + v + ' j'; }
+                if (k === 'echeance') { const e = gristToDate(t[COL.echeance]); return e ? formatDateBar(e) + '/' + String(e.getFullYear()).slice(2) : ''; }
                 return '';
             };
             // Saisie directe (V57) : cellules modifiables d'un clic, sauf tâche récapitulative
             const preds = hasPredecesseurs(t);
             const editable = (k) => {
+                if (k === 'echeance') return [true, 'Cliquer pour saisir ou modifier l\'échéance (jj/mm/aaaa, vide = effacer)'];
                 if (sum) return [false, 'Tâche récapitulative : ses dates viennent de ses sous-tâches'];
                 if (k === 'debut' && preds) return [false, 'Début fixé par les prédécesseurs : modifiez le retard ou le prédécesseur'];
                 return [true, 'Cliquer pour modifier'];
             };
             return `<div class="tcols">${cols.map(c => {
                 const [ok, tip] = editable(c.key);
-                return `<span class="tcol${ok ? ' tcol-edit' : ''}" style="width:${c.w}px" ${ok ? `data-edit="${c.key}" data-id="${t.id}"` : ''} title="${escapeHtml(tip)}">${escapeHtml(val(c.key))}</span>`;
+                const late = c.key === 'echeance' && getEcheanceInfo(t)?.late;
+                return `<span class="tcol${ok ? ' tcol-edit' : ''}${late ? ' tcol-late' : ''}" style="width:${c.w}px" ${ok ? `data-edit="${c.key}" data-id="${t.id}"` : ''} title="${escapeHtml(tip)}">${escapeHtml(val(c.key))}</span>`;
             }).join('')}</div>`;
         }
         // Éditeur d'une cellule : Entrée ou sortie du champ = enregistrer, Échap = annuler
@@ -2494,6 +2515,10 @@
                 // Jour affiché (arrondi au jour UTC, comme les dates Grist)
                 const isoDay = (d) => d ? new Date(Math.round(d.getTime() / 86400000) * 86400000).toISOString().slice(0, 10) : '';
                 input.value = isoDay(key === 'debut' ? st : en);
+            } else if (key === 'echeance') {
+                input.type = 'text';
+                input.value = formatDateSaisie(gristToDate(t[COL.echeance]));
+                input.placeholder = 'jj/mm/aaaa';
             } else {
                 input.type = 'text';
                 input.value = key === 'duree' ? formatDureeTexteFromDate(t[COL.duree], st) : String(t[COL.retard] || 0);
@@ -2509,7 +2534,7 @@
             const finish = async (save) => {
                 if (done) return; done = true;
                 activeCellEditor = false; renderQueued = false;
-                if (!save || input.value === initial || !input.value.trim()) { render(); return; }
+                if (!save || input.value === initial || (!input.value.trim() && key !== 'echeance')) { render(); return; }
                 const updates = cellUpdates(t, key, input.value);
                 if (!updates) { showToast('Valeur non reconnue', 'warning'); render(); return; }
                 try {
@@ -2546,6 +2571,10 @@
             if (key === 'retard') {
                 const n = parseInt(String(v).replace(/[^\d-]/g, ''), 10);
                 return isNaN(n) ? null : { [COL.retard]: n };
+            }
+            if (key === 'echeance') {
+                const ts = parseDateSaisie(v);
+                return ts === undefined ? null : { [COL.echeance]: ts };
             }
             return null;
         }
@@ -4773,7 +4802,12 @@
 
                 ${has('echeance') || has('motifEcheance') ? `<div class="date-fields">
                     ${has('echeance') ? `<div class="field-group"><label>Échéance (date limite)</label>
-                        <input type="date" id="dp-echeance" value="${toDateInput(gristToDate(task[COL.echeance]))}"></div>` : ''}
+                        <input type="text" id="dp-echeance" value="${formatDateSaisie(gristToDate(task[COL.echeance]))}" placeholder="jj/mm/aaaa" style="width:120px;"
+                            title="jj/mm/aaaa (ou jjmmaaaa) ; vide = pas d'échéance">
+                        <div style="font-size:0.62rem;margin-top:2px;${getEcheanceInfo(task)?.late ? 'color:#dc2626;font-weight:600;' : 'color:var(--text-muted);'}">${(() => {
+                            const i = getEcheanceInfo(task); if (!i || i.diff === null) return '';
+                            return i.late ? 'Dépassée de ' + (formatDureeTexte(-i.diff) || -i.diff + ' j') : 'Marge : ' + (i.diff === 0 ? 'aucune' : formatDureeTexte(i.diff));
+                        })()}</div></div>` : ''}
                     ${has('motifEcheance') ? `<div class="field-group" style="flex:1"><label>Enjeux d'un retard</label>
                         <input type="text" id="dp-motifEch" value="${escapeHtml(task[COL.motifEcheance] || '')}" placeholder="ex. fin d'éligibilité des crédits"></div>` : ''}
                 </div>` : ''}
@@ -4990,7 +5024,11 @@
             const vis = document.getElementById('dp-visible');
             if (vis && vis.checked !== vis.defaultChecked) updates[COL.toujoursVisible] = vis.checked;
             if (changed('dp-description')) updates[COL.description] = document.getElementById('dp-description').value;
-            if (changed('dp-echeance')) updates[COL.echeance] = dateInputToGrist(document.getElementById('dp-echeance').value);
+            if (changed('dp-echeance')) {
+                const ts = parseDateSaisie(document.getElementById('dp-echeance').value);
+                if (ts === undefined) { showToast('Échéance non reconnue : saisir jj/mm/aaaa', 'warning'); return; }
+                updates[COL.echeance] = ts;
+            }
             if (changed('dp-motifEch')) updates[COL.motifEcheance] = document.getElementById('dp-motifEch').value;
 
             if (!Object.keys(updates).length) {
