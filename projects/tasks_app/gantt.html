@@ -2762,6 +2762,18 @@
             if (oldParent !== newParentId) {
                 sortedSiblings(oldParent, op).filter(x => x.id !== t.id).forEach((x, i) => { if (x[COL.ordre] !== i + 1) ord.set(x.id, i + 1); });
             }
+            // La nouvelle parente était une tâche simple : elle devient récapitulative (comme dans MS Project)
+            const np = newParentId ? tasks.find(x => x.id === newParentId) : null;
+            if (np && oldParent !== newParentId && !hasChildren(np)) {
+                const dureeTxt = np[COL.duree] ? formatDureeTexteFromDate(np[COL.duree], getEffectiveStart(np)) : '';
+                const nSucc = tasks.filter(x => getPredecessors(x).includes(np.id)).length;
+                const ok = await confirmModal('Créer une tâche récapitulative',
+                    `<div>« <b>${escapeHtml(getTaskTitre(np))}</b> » va devenir une tâche récapitulative : ses dates viendront de ses sous-tâches${dureeTxt ? ` et sa durée propre (<b>${escapeHtml(dureeTxt)}</b>) ne comptera plus` : ''}.</div>`
+                    + (nSucc ? `<div style="color:#b45309">${nSucc} tâche${nSucc > 1 ? 's dépendent' : ' dépend'} d'elle et ${nSucc > 1 ? 'peuvent' : 'peut'} être décalée${nSucc > 1 ? 's' : ''}.</div>` : '')
+                    + `<div style="color:var(--text-muted)">Pour garder sa durée, ajoutez plutôt une tâche au même niveau, ou annulez ensuite avec Alt+Maj+←.</div>`,
+                    'Continuer');
+                if (!ok) return;
+            }
             const actions = [];
             if (oldParent !== newParentId) {
                 const upd = { [COL.tacheParente]: newParentId };
@@ -2781,6 +2793,22 @@
                 await loadAllData();
                 showToast(oldParent !== newParentId ? 'Tâche déplacée (niveau modifié)' : 'Ordre modifié', 'success');
             } catch (e) { showToast('Déplacement refusé : ' + (e.message || e), 'error', 6000); }
+        }
+        // Fenêtre de confirmation (promesse : true si l'utilisateur confirme)
+        function confirmModal(title, bodyHtml, okLabel) {
+            return new Promise(resolve => {
+                let m = document.getElementById('confirmModal');
+                if (!m) { m = document.createElement('div'); m.id = 'confirmModal'; m.className = 'modal-overlay'; document.body.appendChild(m); }
+                m.innerHTML = `<div class="modal" style="max-width:480px"><div class="modal-header">
+                    <div class="modal-title">${escapeHtml(title)}</div><button class="modal-close" data-x>×</button></div>
+                    <div class="modal-body" style="font-size:0.8rem;display:flex;flex-direction:column;gap:10px;">${bodyHtml}</div>
+                    <div class="modal-footer" style="display:flex;gap:8px;justify-content:flex-end;padding:12px 16px;">
+                    <button class="btn" data-x>Annuler</button><button class="btn primary" data-ok>${escapeHtml(okLabel || 'OK')}</button></div></div>`;
+                m.classList.add('open');
+                const close = (v) => { m.classList.remove('open'); resolve(v); };
+                m.querySelectorAll('[data-x]').forEach(b => b.onclick = () => close(false));
+                m.querySelector('[data-ok]').onclick = () => close(true);
+            });
         }
         function changeTaskLevel(id, dir) {
             if (!canReorganize()) return;
